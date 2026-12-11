@@ -6,6 +6,22 @@ single-file interactive story told in
 Important Passport"). It walks you through three stages and produces a self-contained
 HTML artifact you can host anywhere or open straight from disk.
 
+## Screenshots
+
+**The exported story** — a self-contained, animated, character-driven explainer (dark chapter
+sidebar, per-scene animation, captions and "the idea", glossary):
+
+![Exported story](docs/screenshots/exported-story.png)
+
+**The storyboard editor** — a left step menu, editable scenes with generated SVG art, fact-check
+and animation tools, and a live preview that matches the export exactly:
+
+![Storyboard editor](docs/screenshots/storyboard.png)
+
+**Your stories** — create, import, and resume projects:
+
+![Home](docs/screenshots/home.png)
+
 ## How it works
 
 1. **Narrative** — describe the technical subject, the core message, and the audience.
@@ -36,10 +52,12 @@ for backup/portability and **import** it on any instance.
 ```
 server.js              Express app (static UI + /api)
 src/
+  env.js               tiny .env loader (local dev)
   store.js             project persistence under DATA_DIR/projects/
-  llm.js               Anthropic client wrapper + response parsing
-  prompts.js           prompt builders (analogy / storyboard / art / revise)
-  svg.js               SVG sanitizer
+  llm.js               Claude-on-Vertex client wrapper + response parsing
+  prompts.js           prompt builders (analogy / storyboard / art / fact-check / refine)
+  svg.js               SVG sanitizer (allows SMIL, strips script/handlers/external refs)
+  frames.js            optional: render animation frames via headless browser (for the visual check)
   exporter.js          project -> single-file story HTML
 templates/
   story-template.html  exported story shell
@@ -49,22 +67,75 @@ public/                the tool's own UI (index.html, app.js, styles.css)
 openshift/             Containerfile + Deployment/Service/Route/PVC/Secret
 ```
 
-## LLM provider
+## Setup & LLM configuration
+
+### The LLM provider
 
 The tool generates with **Claude on Google Cloud Vertex AI** via the Anthropic Vertex SDK
-(`src/llm.js`). Auth is **Google Application Default Credentials (ADC)** — there is **no static
-API key**. The provider is isolated to one file, so swapping it is contained.
+(`src/llm.js`). Authentication is **Google Application Default Credentials (ADC)** — there is **no
+static API key** to paste anywhere. All model calls are proxied through the backend, so the browser
+never holds credentials. The provider is isolated to one file (`src/llm.js`), so swapping it to a
+different backend is a contained change.
 
-The server reads:
+**Prerequisites**
 
-| Env var                       | Default           | Purpose                                      |
-|-------------------------------|-------------------|----------------------------------------------|
-| `ANTHROPIC_VERTEX_PROJECT_ID` | —                 | Required — your GCP project id.              |
-| `CLOUD_ML_REGION`             | `global`          | Vertex region (e.g. `global`, `us-east5`).   |
-| `ANTHROPIC_VERTEX_MODEL`      | `claude-opus-4-8` | Model id on Vertex.                          |
-| `VERTEX_MAX_TOKENS`           | `16000`           | Output-token cap per call.                   |
-| `PORT`                        | `8080`            | HTTP port.                                   |
-| `DATA_DIR`                    | `./data`          | Where project JSON is stored.                |
+- Node.js 20+
+- A **Google Cloud project** with the **Vertex AI API enabled** and access to Anthropic Claude
+  models on Vertex (enable the model in *Vertex AI → Model Garden* if needed).
+- The **gcloud CLI** (for local ADC).
+
+### Configuration (environment variables)
+
+| Env var                       | Default           | Purpose                                             |
+|-------------------------------|-------------------|-----------------------------------------------------|
+| `ANTHROPIC_VERTEX_PROJECT_ID` | —                 | **Required** — your GCP project id.                 |
+| `CLOUD_ML_REGION`             | `global`          | Vertex region (e.g. `global`, `us-east5`).          |
+| `ANTHROPIC_VERTEX_MODEL`      | `claude-opus-4-8` | Claude model id on Vertex (override to upgrade).    |
+| `VERTEX_MAX_TOKENS`           | `16000`           | Output-token cap per call.                          |
+| `CHROME_PATH`                 | auto-detected     | Browser for the optional animation visual-check.    |
+| `PORT`                        | `8080`            | HTTP port.                                           |
+| `DATA_DIR`                    | `./data`          | Where project JSON is stored (mount a PVC in prod). |
+
+Locally these come from a `.env` file (loaded by `src/env.js`); in OpenShift they're set on the
+Deployment. Real credentials are **never** put in `.env` — ADC handles auth (see below).
+
+### Run locally
+
+```sh
+# 1. Authenticate to Google Cloud (one-time) — this provides ADC, no key file needed
+gcloud auth application-default login
+
+# 2. Configure the app
+cp .env.example .env
+#    then edit .env and set at least:
+#      ANTHROPIC_VERTEX_PROJECT_ID=your-gcp-project-id
+#      CLOUD_ML_REGION=global           # or a region like us-east5
+#      ANTHROPIC_VERTEX_MODEL=claude-opus-4-8
+
+# 3. Install and run
+npm install
+npm start                                 # http://localhost:8080
+```
+
+ADC lets the SDK authenticate with your gcloud identity — no key is stored anywhere.
+
+**Verify the LLM is wired up:**
+
+- The top-right of the app shows a status dot: green **"LLM ready"** means the project is
+  configured, red **"No API key"** means it isn't.
+- Or check the health endpoint: `curl -s localhost:8080/api/health` → `{"ok":true,"llm":true}`.
+
+Without a configured project the UI still runs and you can edit/preview/export by hand; the LLM
+buttons return a clear "Vertex not configured" error (HTTP 503).
+
+**Choosing / upgrading the model:** set `ANTHROPIC_VERTEX_MODEL` to any Claude model id available
+to your project on Vertex (e.g. a newer Opus). Bare model ids, no date suffix.
+
+**Troubleshooting auth:** if LLM calls fail with a credentials/permission error, confirm
+`gcloud auth application-default print-access-token` succeeds, that the Vertex AI API is enabled on
+the project, and that your identity has the **Vertex AI User** role.
+
+## Features
 
 ### Drawing all scenes at once
 
@@ -106,19 +177,6 @@ The automatic visual check and Re-check render frames, which needs a **headless 
 - **OpenShift:** add chromium to the image and set `CHROME_PATH`. Without a browser, the visual
   auto-check is skipped — but the **feedback box still works** (it refines from the SVG source
   and your text direction).
-
-## Run locally
-
-```sh
-gcloud auth application-default login     # one-time: provides ADC
-cp .env.example .env                       # set ANTHROPIC_VERTEX_PROJECT_ID (+ region/model)
-npm install
-npm start                                  # http://localhost:8080
-```
-
-ADC lets the SDK authenticate with your gcloud identity — no key is stored anywhere. Without a
-configured project the UI still runs and you can edit/preview/export by hand; the LLM buttons
-return a clear "Vertex not configured" error.
 
 ## Deploy on OpenShift
 
