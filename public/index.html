@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Simple Story Creator</title>
+    <link rel="stylesheet" href="/shared/story-styles.css" />
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand" id="brand">
+        <span class="brand-mark">◆</span> Simple Story Creator
+      </div>
+      <div class="topbar-right">
+        <span id="save-status" class="save-status"></span>
+        <span id="llm-status" class="llm-status" title="LLM availability"></span>
+      </div>
+    </header>
+
+    <div id="activity" class="activity" hidden aria-live="polite">
+      <div class="activity-track"><div class="activity-fill"></div></div>
+      <span id="activity-text" class="activity-text"></span>
+      <button id="activity-cancel" class="btn btn-sm" hidden>Cancel</button>
+    </div>
+
+    <main id="view"></main>
+
+    <div id="toast" class="toast" hidden></div>
+
+    <!-- Shared player (same engine the export uses) for the live preview. -->
+    <script src="/shared/story-engine.js"></script>
+    <script src="/app.js"></script>
+  </body>
+</html>

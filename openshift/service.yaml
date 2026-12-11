@@ -1,0 +1,13 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: simple-story-creator
+  labels:
+    app: simple-story-creator
+spec:
+  selector:
+    app: simple-story-creator
+  ports:
+    - name: http
+      port: 8080
+      targetPort: 8080

@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{{TITLE}}</title>
+    <meta name="generator" content="Simple Story Creator" />
+    <style>
+      :root {
+        color-scheme: light;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        margin: 0;
+        background: #eef0ee;
+      }
+      body {
+        min-height: 100vh;
+        padding: 24px 16px 40px;
+        display: flex;
+        justify-content: center;
+        font-family: "Inter", system-ui, -apple-system, "Segoe UI", Roboto,
+          Arial, sans-serif;
+      }
+      #story {
+        width: min(1200px, 100%);
+      }
+      {{STYLES}}
+    </style>
+  </head>
+  <body>
+    <main id="story" aria-label="{{TITLE}}"></main>
+
+    <script id="story-data" type="application/json">
+      {{STORY_JSON}}
+    </script>
+    <script>
+      {{ENGINE}}
+    </script>
+    <script>
+      (function () {
+        var story = JSON.parse(
+          document.getElementById("story-data").textContent,
+        );
+        window.StoryPlayer.mount(document.getElementById("story"), story, {
+          showDownload: true,
+          downloadName: "{{FILENAME}}",
+        });
+        // Self-download works whether hosted or opened from a local file.
+        var dl = document.getElementById("download-self");
+        if (dl) dl.href = location.href.split("#")[0];
+      })();
+    </script>
+  </body>
+</html>

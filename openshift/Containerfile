@@ -1,0 +1,30 @@
+# Build: podman build -f openshift/Containerfile -t simple-story-creator .
+FROM node:20-alpine
+
+WORKDIR /app
+
+# Install production dependencies first for better layer caching.
+COPY package.json package-lock.json* ./
+RUN npm install --omit=dev
+
+# App source.
+COPY server.js ./
+COPY src ./src
+COPY templates ./templates
+COPY public ./public
+
+ENV NODE_ENV=production \
+    PORT=8080 \
+    DATA_DIR=/data
+
+# Project storage (mount a PVC here in OpenShift).
+RUN mkdir -p /data/projects
+
+EXPOSE 8080
+
+# Run as a non-root user. OpenShift assigns a random UID in the root group,
+# so make /app and /data group-writable.
+RUN chgrp -R 0 /app /data && chmod -R g=u /app /data
+USER 1001
+
+CMD ["node", "server.js"]

@@ -1,0 +1,1479 @@
+/* Simple Story Creator — tool UI (vanilla JS SPA). */
+(function () {
+  "use strict";
+
+  // ---- tiny helpers ---------------------------------------------------------
+  const $ = (sel, root = document) => root.querySelector(sel);
+  const view = $("#view");
+  const saveStatus = $("#save-status");
+
+  function h(tag, attrs = {}, ...kids) {
+    const node = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs)) {
+      if (v == null || v === false) continue;
+      if (k === "class") node.className = v;
+      else if (k === "html") node.innerHTML = v;
+      else if (k.startsWith("on") && typeof v === "function")
+        node.addEventListener(k.slice(2), v);
+      else if (k === "value") node.value = v;
+      else if (v === true) node.setAttribute(k, "");
+      else node.setAttribute(k, v);
+    }
+    for (const kid of kids.flat()) {
+      if (kid == null || kid === false) continue;
+      node.appendChild(typeof kid === "string" ? document.createTextNode(kid) : kid);
+    }
+    return node;
+  }
+
+  let toastTimer = null;
+  function toast(msg, isErr) {
+    const el = $("#toast");
+    el.textContent = msg;
+    el.className = "toast" + (isErr ? " err" : "");
+    el.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => (el.hidden = true), isErr ? 5000 : 2600);
+  }
+
+  // Global activity indicator: an indeterminate bar + "what's happening" label
+  // with elapsed seconds (our LLM calls aren't streamed, so time is the signal).
+  let activityTimer = null;
+  let activityStart = 0;
+  let activityLabel = "";
+  function renderActivityText() {
+    const secs = Math.floor((Date.now() - activityStart) / 1000);
+    $("#activity-text").textContent = activityLabel + (secs >= 2 ? ` · ${secs}s` : "");
+  }
+  function setActivity(label, onCancel) {
+    activityLabel = label;
+    activityStart = Date.now();
+    $("#activity").hidden = false;
+    renderActivityText();
+    clearInterval(activityTimer);
+    activityTimer = setInterval(renderActivityText, 1000);
+    const cancel = $("#activity-cancel");
+    if (onCancel) {
+      cancel.hidden = false;
+      cancel.onclick = onCancel;
+    } else {
+      cancel.hidden = true;
+      cancel.onclick = null;
+    }
+  }
+  function clearActivity() {
+    clearInterval(activityTimer);
+    activityTimer = null;
+    const el = $("#activity");
+    if (el) el.hidden = true;
+    const cancel = $("#activity-cancel");
+    if (cancel) {
+      cancel.hidden = true;
+      cancel.onclick = null;
+    }
+  }
+
+  // Mark a scene busy with a step label (shown in the preview stage + top bar).
+  function beatBusy(b, label) {
+    state.drawing.add(b.id);
+    state.drawingLabel[b.id] = label;
+    setActivity(label);
+    refreshPreview();
+  }
+  function beatStep(b, label) {
+    state.drawingLabel[b.id] = label;
+    setActivity(label);
+    refreshPreview();
+  }
+  function beatClear(b) {
+    state.drawing.delete(b.id);
+    delete state.drawingLabel[b.id];
+    clearActivity();
+  }
+
+  async function api(path, opts = {}) {
+    const res = await fetch(path, {
+      headers: { "Content-Type": "application/json" },
+      ...opts,
+      body: opts.body ? JSON.stringify(opts.body) : undefined,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
+    return data;
+  }
+
+  // ---- state ----------------------------------------------------------------
+  const state = {
+    project: null,
+    candidates: [],
+    drawing: new Set(),
+    drawingLabel: {}, // per-beat current step label, keyed by beat id
+    caps: { visualCheck: false, feedback: false }, // animation capabilities
+    feedback: {}, // transient per-beat feedback drafts, keyed by beat id
+    factCheck: {}, // transient per-beat fact-check results, keyed by beat id
+    batchRunning: false,
+    batchCancel: false,
+  };
+
+  let saveTimer = null;
+  function scheduleSave() {
+    saveStatus.textContent = "Saving…";
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(doSave, 700);
+  }
+  async function doSave() {
+    if (!state.project) return;
+    try {
+      const saved = await api(`/api/projects/${state.project.id}`, {
+        method: "PUT",
+        body: state.project,
+      });
+      state.project.updatedAt = saved.updatedAt;
+      saveStatus.textContent = "Saved";
+    } catch (err) {
+      saveStatus.textContent = "Save failed";
+      toast(err.message, true);
+    }
+  }
+
+  // ---- LLM availability -----------------------------------------------------
+  async function refreshLlmStatus() {
+    try {
+      const { llm } = await api("/api/health");
+      const el = $("#llm-status");
+      el.className = "llm-status " + (llm ? "ok" : "off");
+      el.textContent = llm ? "LLM ready" : "No API key";
+    } catch {
+      /* ignore */
+    }
+  }
+
+  async function refreshCaps() {
+    try {
+      const caps = await api("/api/llm/animation-capabilities");
+      state.caps = { visualCheck: !!caps.visualCheck, feedback: !!caps.feedback };
+    } catch {
+      state.caps = { visualCheck: false, feedback: false };
+    }
+  }
+
+  // ===========================================================================
+  // HOME
+  // ===========================================================================
+  async function renderHome() {
+    state.project = null;
+    saveStatus.textContent = "";
+    clearActivity();
+    view.innerHTML = "";
+    const projects = await api("/api/projects").catch((e) => {
+      toast(e.message, true);
+      return [];
+    });
+
+    const head = h(
+      "div",
+      { class: "home-head" },
+      h("div", {}, h("h1", {}, "Your stories"), h("div", { class: "muted" }, "Create animated, analogy-driven technical explainers.")),
+      h(
+        "div",
+        { class: "row" },
+        h("button", { class: "btn", onclick: importProject }, "Import project…"),
+        h("button", { class: "btn btn-primary", onclick: newProject }, "+ New story"),
+      ),
+    );
+    view.appendChild(head);
+
+    if (!projects.length) {
+      view.appendChild(
+        h("div", { class: "empty" }, "No stories yet. Click “New story” to begin."),
+      );
+      return;
+    }
+
+    const grid = h("div", { class: "project-grid" });
+    for (const p of projects) {
+      grid.appendChild(
+        h(
+          "div",
+          { class: "project-card", onclick: () => openProject(p.id) },
+          h(
+            "button",
+            {
+              class: "del",
+              title: "Delete",
+              onclick: (e) => {
+                e.stopPropagation();
+                deleteProject(p);
+              },
+            },
+            "×",
+          ),
+          h("h3", {}, p.name || "Untitled story"),
+          h("div", { class: "meta" }, p.topic ? p.topic : "No subject yet"),
+          h("div", { class: "meta" }, `${p.beatCount} scene${p.beatCount === 1 ? "" : "s"} · ${timeago(p.updatedAt)}`),
+          h("span", { class: "phase-chip" }, phaseLabel(p.phase)),
+        ),
+      );
+    }
+    view.appendChild(grid);
+  }
+
+  function phaseLabel(phase) {
+    return { narrative: "Narrative", storyboard: "Storyboard", built: "Built" }[phase] || phase;
+  }
+  function timeago(iso) {
+    if (!iso) return "";
+    const d = (Date.now() - new Date(iso).getTime()) / 1000;
+    if (d < 60) return "just now";
+    if (d < 3600) return `${Math.floor(d / 60)}m ago`;
+    if (d < 86400) return `${Math.floor(d / 3600)}h ago`;
+    return `${Math.floor(d / 86400)}d ago`;
+  }
+
+  async function newProject() {
+    const name = prompt("Name your story", "Untitled story");
+    if (name === null) return;
+    const p = await api("/api/projects", { method: "POST", body: { name: name || "Untitled story" } });
+    openProjectObj(p);
+  }
+
+  function importProject() {
+    const input = h("input", { type: "file", accept: "application/json" });
+    input.addEventListener("change", async () => {
+      const file = input.files[0];
+      if (!file) return;
+      try {
+        const text = await file.text();
+        const incoming = JSON.parse(text);
+        const p = await api("/api/projects/import", { method: "POST", body: incoming });
+        toast("Project imported");
+        openProjectObj(p);
+      } catch (err) {
+        toast("Import failed: " + err.message, true);
+      }
+    });
+    input.click();
+  }
+
+  async function deleteProject(p) {
+    if (!confirm(`Delete “${p.name}”? This cannot be undone.`)) return;
+    await api(`/api/projects/${p.id}`, { method: "DELETE" });
+    toast("Deleted");
+    renderHome();
+  }
+
+  async function openProject(id) {
+    const p = await api(`/api/projects/${id}`);
+    openProjectObj(p);
+  }
+  function openProjectObj(p) {
+    state.project = p;
+    state.candidates = p.narrative?.candidates || [];
+    renderEditor();
+  }
+
+  // ===========================================================================
+  // EDITOR shell
+  // ===========================================================================
+  function goPhase(phase) {
+    if (state.batchRunning) return toast("Cancel the batch first", true);
+    state.project.phase = phase;
+    scheduleSave();
+    renderEditor();
+  }
+
+  function goHome() {
+    if (state.batchRunning) return toast("Cancel the batch first", true);
+    renderHome();
+  }
+
+  function renderEditor() {
+    const p = state.project;
+    view.innerHTML = "";
+
+    const shell = h("div", { class: "editor" });
+    view.appendChild(shell);
+
+    // ---- Left nav ----
+    const nav = h("aside", { class: "editor-nav" });
+    nav.appendChild(
+      h("button", { class: "btn btn-sm editor-back", onclick: goHome }, "← All stories"),
+    );
+    nav.appendChild(h("div", { class: "editor-nav-eyebrow" }, "STEPS"));
+
+    const phases = [
+      ["narrative", "Narrative", "Shape the analogy"],
+      ["storyboard", "Storyboard", "Scenes & art"],
+      ["built", "Build", "Export the page"],
+    ];
+    const order = ["narrative", "storyboard", "built"];
+    const curIdx = order.indexOf(p.phase);
+    const steps = h("div", { class: "editor-steps" });
+    phases.forEach(([key, label, sub], i) => {
+      const active = p.phase === key;
+      const done = i < curIdx;
+      const badge = h("span", { class: "es-badge" + (done ? " done" : active ? " active" : "") }, done ? "✓" : String(i + 1));
+      const text = h(
+        "span",
+        { class: "es-text" },
+        h("span", { class: "es-label" }, label),
+        h("span", { class: "es-sub" }, sub),
+      );
+      steps.appendChild(
+        h(
+          "button",
+          { class: "editor-step" + (active ? " active" : "") + (done ? " done" : ""), onclick: () => goPhase(key) },
+          badge,
+          text,
+        ),
+      );
+    });
+    nav.appendChild(steps);
+    nav.appendChild(
+      h(
+        "div",
+        { class: "editor-nav-foot" },
+        h("button", { class: "btn btn-sm", onclick: exportProjectJson }, "⤓ Export project"),
+      ),
+    );
+    shell.appendChild(nav);
+
+    // ---- Main ----
+    const main = h("div", { class: "editor-main" });
+    main.appendChild(
+      h("input", {
+        class: "title-input editor-title",
+        type: "text",
+        value: p.name || "",
+        placeholder: "Untitled story",
+        oninput: (e) => { p.name = e.target.value; scheduleSave(); },
+      }),
+    );
+    const body = h("div", {});
+    main.appendChild(body);
+    shell.appendChild(main);
+
+    if (p.phase === "narrative") renderNarrative(body);
+    else if (p.phase === "storyboard") renderStoryboard(body);
+    else renderBuild(body);
+  }
+
+  // ===========================================================================
+  // PHASE 1 — NARRATIVE
+  // ===========================================================================
+  function renderNarrative(root) {
+    const p = state.project;
+    const s = p.subject;
+
+    const field = (key, label, placeholder, textarea) => {
+      const input = textarea
+        ? h("textarea", { placeholder, oninput: (e) => { s[key] = e.target.value; scheduleSave(); } })
+        : h("input", { type: "text", placeholder, value: s[key] || "", oninput: (e) => { s[key] = e.target.value; scheduleSave(); } });
+      if (textarea) input.value = s[key] || "";
+      return h("label", { class: "field" }, h("span", {}, label), input);
+    };
+
+    const form = h(
+      "div",
+      { class: "card", style: "max-width:820px" },
+      h("h2", {}, "What are we explaining?"),
+      field("topic", "Technical subject", "e.g. How SPIFFE/SPIRE, Keycloak and MCP control an AI agent's access"),
+      field("coreMessage", "Core message to remember", "e.g. The agent needs its own badge — and permission to act for you"),
+      field("audience", "Audience", "e.g. Engineers new to workload identity"),
+      field("constraints", "Constraints / must-get-right (optional)", "e.g. Don't imply mTLS alone authorizes the user", true),
+      h(
+        "div",
+        { class: "row" },
+        h(
+          "button",
+          { class: "btn btn-primary", onclick: (e) => suggestAnalogies(e.target) },
+          "Suggest analogies",
+        ),
+        h("button", { class: "btn", onclick: addOwnAnalogy }, "Write my own"),
+      ),
+    );
+    root.appendChild(form);
+
+    const candWrap = h("div", { id: "cand-wrap" });
+    root.appendChild(candWrap);
+    renderCandidates(candWrap);
+  }
+
+  async function suggestAnalogies(btn) {
+    const p = state.project;
+    if (!p.subject.topic) return toast("Add a technical subject first", true);
+    busy(btn, true, "Thinking…");
+    setActivity("Thinking up analogies…");
+    try {
+      const { candidates } = await api("/api/llm/analogies", {
+        method: "POST",
+        body: { subject: p.subject, count: 4 },
+      });
+      state.candidates = candidates;
+      p.narrative.candidates = candidates;
+      scheduleSave();
+      renderCandidates($("#cand-wrap"));
+    } catch (err) {
+      toast(err.message, true);
+    } finally {
+      clearActivity();
+      busy(btn, false, "Suggest analogies");
+    }
+  }
+
+  function addOwnAnalogy() {
+    const cand = {
+      id: "cand-own-" + Date.now(),
+      title: "My analogy",
+      pitch: "",
+      mapping: [],
+      breaksDown: "",
+      own: true,
+    };
+    state.candidates.unshift(cand);
+    state.project.narrative.candidates = state.candidates;
+    scheduleSave();
+    renderCandidates($("#cand-wrap"));
+  }
+
+  function renderCandidates(root) {
+    root.innerHTML = "";
+    const p = state.project;
+    if (!state.candidates.length) return;
+    root.appendChild(h("h2", { style: "margin-top:24px" }, "Choose an analogy"));
+    const grid = h("div", { class: "cand-grid" });
+    state.candidates.forEach((c) => grid.appendChild(candCard(c)));
+    root.appendChild(grid);
+  }
+
+  function candCard(c) {
+    const p = state.project;
+    const chosen = p.narrative.chosen && p.narrative.chosen.id === c.id;
+
+    const titleEl = c.own
+      ? h("input", { type: "text", value: c.title, oninput: (e) => { c.title = e.target.value; scheduleSave(); } })
+      : h("h3", {}, c.title);
+    const pitchEl = c.own
+      ? h("textarea", { placeholder: "Describe the analogy…", oninput: (e) => { c.pitch = e.target.value; scheduleSave(); } })
+      : h("p", { class: "pitch" }, c.pitch);
+    if (c.own) pitchEl.value = c.pitch || "";
+
+    const kids = [titleEl, pitchEl];
+
+    if (c.mapping && c.mapping.length) {
+      const table = h(
+        "table",
+        {},
+        h("tr", {}, h("th", {}, "In the analogy"), h("th", {}, "In reality"), h("th", {}, "Establishes")),
+        ...c.mapping.map((row) =>
+          h("tr", {}, h("td", {}, row[0] || ""), h("td", {}, row[1] || ""), h("td", {}, row[2] || "")),
+        ),
+      );
+      kids.push(table);
+    }
+    if (c.breaksDown) kids.push(h("p", { class: "breaks" }, "Weakness: " + c.breaksDown));
+
+    kids.push(
+      h(
+        "div",
+        { class: "cand-actions" },
+        h(
+          "button",
+          { class: "btn btn-accent btn-sm", onclick: () => chooseAnalogy(c) },
+          chosen ? "✓ Chosen — continue" : "Use this analogy",
+        ),
+        !c.own &&
+          h("button", { class: "btn btn-sm", onclick: (e) => refineCandidate(c, e.target) }, "Refine…"),
+      ),
+    );
+
+    return h("div", { class: "cand" + (chosen ? " chosen" : "") }, ...kids);
+  }
+
+  async function refineCandidate(c, btn) {
+    const instruction = prompt("How should this analogy change?");
+    if (!instruction) return;
+    busy(btn, true, "Refining…");
+    setActivity("Refining the analogy…");
+    try {
+      const { candidate } = await api("/api/llm/refine-analogy", {
+        method: "POST",
+        body: { subject: state.project.subject, candidate: c, instruction },
+      });
+      const idx = state.candidates.findIndex((x) => x.id === c.id);
+      candidate.id = c.id;
+      state.candidates[idx] = candidate;
+      state.project.narrative.candidates = state.candidates;
+      if (state.project.narrative.chosen?.id === c.id)
+        state.project.narrative.chosen = candidate;
+      scheduleSave();
+      renderCandidates($("#cand-wrap"));
+    } catch (err) {
+      toast(err.message, true);
+    } finally {
+      clearActivity();
+      busy(btn, false, "Refine…");
+    }
+  }
+
+  function resetStoryboard() {
+    const sb = state.project.storyboard;
+    sb.title = "";
+    sb.subtitle = "";
+    sb.cast = [];
+    sb.chapters = [];
+    sb.beats = [];
+    sb.glossary = [];
+  }
+
+  function chooseAnalogy(c) {
+    const prev = state.project.narrative.chosen;
+    const changed = !prev || prev.id !== c.id || prev.title !== c.title;
+    const hasWork =
+      (state.project.storyboard.beats || []).length > 0 ||
+      (state.project.storyboard.chapters || []).length > 0;
+    if (changed && hasWork) {
+      if (
+        !confirm(
+          "Changing the analogy will clear the current storyboard — scenes, art, cast and glossary — so it can be rebuilt from the new analogy. Continue?",
+        )
+      )
+        return;
+    }
+    state.project.narrative.chosen = JSON.parse(JSON.stringify(c));
+    if (changed) resetStoryboard();
+    scheduleSave();
+    goPhase("storyboard");
+  }
+
+  // ===========================================================================
+  // PHASE 2 — STORYBOARD
+  // ===========================================================================
+  function renderStoryboard(root) {
+    const p = state.project;
+    const sb = p.storyboard;
+    if (!Array.isArray(sb.cast)) sb.cast = [];
+
+    if (!p.narrative.chosen) {
+      root.appendChild(
+        h("div", { class: "card" }, h("p", {}, "Choose an analogy first."), h("button", { class: "btn btn-primary", onclick: () => goPhase("narrative") }, "← Back to narrative")),
+      );
+      return;
+    }
+
+    if (!sb.beats.length) {
+      root.appendChild(
+        h(
+          "div",
+          { class: "card" },
+          h("h2", {}, "Generate the storyboard"),
+          h("p", { class: "muted" }, `Based on your analogy: “${p.narrative.chosen.title}”. You'll be able to edit every scene.`),
+          h("button", { class: "btn btn-primary", onclick: (e) => generateStoryboard(e.target) }, "Generate storyboard"),
+        ),
+      );
+      return;
+    }
+
+    const layout = h("div", { class: "sb-layout" });
+    const left = h("div", {});
+    const right = h(
+      "div",
+      { class: "preview-pane" },
+      h(
+        "div",
+        { class: "row", style: "margin-bottom:8px" },
+        h("h2", { style: "margin:0" }, "Live preview"),
+        h("div", { class: "spacer" }),
+        h("button", { class: "btn btn-sm", onclick: refreshPreview }, "↻ Refresh"),
+      ),
+      h("div", { class: "preview-host", id: "preview-host" }),
+    );
+    layout.appendChild(left);
+    layout.appendChild(right);
+    root.appendChild(layout);
+
+    // Prominent top action: draw the art for every scene at once.
+    const remaining = sb.beats.filter((b) => !b.svg).length;
+    left.appendChild(
+      h(
+        "div",
+        { class: "sb-actionbar" },
+        h(
+          "button",
+          { class: "btn btn-accent", onclick: () => drawAllScenes() },
+          remaining ? `✦ Draw all scenes (${remaining} to draw)` : "✦ Redraw all scenes",
+        ),
+        state.caps.feedback &&
+          h("button", { class: "btn", onclick: () => factCheckAll() }, "✓ Fact-check all"),
+        h(
+          "span",
+          { class: "muted", style: "font-size:13px" },
+          remaining
+            ? `${remaining} scene${remaining === 1 ? "" : "s"} still need art`
+            : "All scenes have art",
+        ),
+      ),
+    );
+
+    // Title / subtitle
+    left.appendChild(
+      h(
+        "div",
+        { class: "card", style: "margin-bottom:18px" },
+        labeledInput("Story title", sb.title, (v) => { sb.title = v; scheduleSave(); }),
+        labeledInput("Subtitle", sb.subtitle, (v) => { sb.subtitle = v; scheduleSave(); }),
+      ),
+    );
+
+    // Cast of recurring characters
+    left.appendChild(renderCastEditor());
+
+    // Chapters + beats, grouped
+    left.appendChild(h("h2", {}, "Scenes"));
+    sb.chapters.forEach((ch) => left.appendChild(renderChapterGroup(ch)));
+
+    left.appendChild(
+      h(
+        "div",
+        { class: "row", style: "margin:8px 0 24px" },
+        h("button", { class: "btn btn-sm", onclick: addBeat }, "+ Add scene"),
+        h("button", { class: "btn btn-sm", onclick: addChapter }, "+ Add chapter"),
+        h("button", { class: "btn btn-sm", onclick: (e) => generateStoryboard(e.target, true) }, "↻ Regenerate all"),
+      ),
+    );
+
+    // Glossary
+    left.appendChild(renderGlossaryEditor());
+
+    // Approve
+    left.appendChild(
+      h(
+        "div",
+        { class: "row", style: "margin-top:20px" },
+        h("button", { class: "btn btn-primary", onclick: () => goPhase("built") }, "Approve & build →"),
+      ),
+    );
+
+    refreshPreview();
+  }
+
+  function labeledInput(label, value, onchange, textarea) {
+    const input = textarea
+      ? h("textarea", { oninput: (e) => onchange(e.target.value) })
+      : h("input", { type: "text", value: value || "", oninput: (e) => onchange(e.target.value) });
+    if (textarea) input.value = value || "";
+    return h("label", { class: "field" }, h("span", {}, label), input);
+  }
+
+  function renderChapterGroup(ch) {
+    const sb = state.project.storyboard;
+    const beats = sb.beats.filter((b) => b.chapterId === ch.id);
+    const details = h("details", { class: "chapter-group", open: true });
+    details.appendChild(
+      h("summary", {}, `▸ ${ch.label || ch.id} (${beats.length})`),
+    );
+
+    details.appendChild(
+      h(
+        "div",
+        { class: "chapter-edit" },
+        labeledInput("Chapter label", ch.label, (v) => { ch.label = v; scheduleSave(); refreshPreview(); }),
+        labeledInput("Question this chapter answers", ch.question, (v) => { ch.question = v; scheduleSave(); refreshPreview(); }),
+        labeledInput("Technical title", ch.technicalTitle, (v) => { ch.technicalTitle = v; scheduleSave(); refreshPreview(); }),
+        labeledInput("Technical note", ch.technicalNote, (v) => { ch.technicalNote = v; scheduleSave(); refreshPreview(); }, true),
+        h("div", { class: "row" }, h("button", { class: "btn btn-sm btn-danger", onclick: () => deleteChapter(ch) }, "Delete chapter")),
+      ),
+    );
+
+    beats.forEach((b) => details.appendChild(renderBeat(b)));
+    return details;
+  }
+
+  function renderBeat(b) {
+    const p = state.project;
+    const sb = p.storyboard;
+    const idx = sb.beats.indexOf(b);
+
+    const thumb = h("div", { class: "thumb", "data-beat-id": b.id });
+    if (state.drawing.has(b.id)) {
+      thumb.innerHTML = '<div class="ph"><span class="thumb-spin"></span></div>';
+    } else if (b.svg) {
+      thumb.innerHTML = b.svg;
+      thumb.classList.add("clickable");
+      thumb.title = "Click to expand";
+      thumb.appendChild(h("span", { class: "thumb-expand" }, "⤢"));
+      thumb.addEventListener("click", () => openScenePreview(b));
+    } else {
+      thumb.appendChild(h("div", { class: "ph" }, b.artNote || "No art yet"));
+    }
+
+    const chapterSel = h(
+      "select",
+      { onchange: (e) => { b.chapterId = e.target.value; scheduleSave(); renderEditor(); } },
+      ...sb.chapters.map((c) => {
+        const o = h("option", { value: c.id }, c.label || c.id);
+        if (c.id === b.chapterId) o.selected = true;
+        return o;
+      }),
+    );
+
+    const fields = h(
+      "div",
+      { class: "caption-row" },
+      inlineInput("Scene title", b.title, (v) => { b.title = v; }),
+      inlineInput("Caption line 1", b.captionOne, (v) => { b.captionOne = v; delete state.factCheck[b.id]; }),
+      inlineInput("Caption line 2", b.captionTwo, (v) => { b.captionTwo = v; delete state.factCheck[b.id]; }),
+      inlineInput("Takeaway", b.takeaway, (v) => { b.takeaway = v; delete state.factCheck[b.id]; }),
+      inlineInput("Art note (what the scene shows)", b.artNote, (v) => { b.artNote = v; }, true),
+      h("div", { class: "row", style: "font-size:13px" }, h("span", { class: "muted" }, "Chapter:"), chapterSel),
+      h(
+        "div",
+        { class: "beat-actions" },
+        h("button", { class: "btn btn-sm btn-accent", onclick: (e) => regenArt(b, e.target, thumb) }, b.svg ? "↻ Art" : "✎ Draw art"),
+        b.svg && h("button", { class: "btn btn-sm", onclick: () => openScenePreview(b) }, "⤢ Expand"),
+        b.svg && state.caps.visualCheck &&
+          h("button", { class: "btn btn-sm", onclick: (e) => recheckArt(b, e.target, thumb) }, "✓ Re-check"),
+        h("button", { class: "btn btn-sm", onclick: (e) => regenCopy(b, e.target) }, "↻ Text"),
+        state.caps.feedback &&
+          h("button", { class: "btn btn-sm", onclick: (e) => factCheckBeat(b, e.target) }, "✓ Fact-check"),
+        h("button", { class: "btn btn-sm", onclick: () => moveBeat(idx, -1) }, "↑"),
+        h("button", { class: "btn btn-sm", onclick: () => moveBeat(idx, 1) }, "↓"),
+        h("button", { class: "btn btn-sm btn-danger", onclick: () => deleteBeat(b) }, "Delete"),
+      ),
+    );
+
+    if (b._lastCritique) {
+      fields.appendChild(
+        h("div", { class: "beat-critique" }, h("strong", {}, "Animation check: "), b._lastCritique),
+      );
+    }
+
+    const fc = state.factCheck[b.id];
+    if (fc) {
+      const meta = {
+        ok: ["fc-ok", "Accurate"],
+        minor: ["fc-minor", "Minor issue"],
+        wrong: ["fc-wrong", "Likely inaccurate"],
+      }[fc.verdict] || ["fc-minor", "Checked"];
+      const row = h(
+        "div",
+        { class: "beat-factcheck " + meta[0] },
+        h("span", { class: "fc-chip" }, meta[1]),
+        fc.note ? h("span", { class: "fc-note" }, " " + fc.note) : null,
+      );
+      if (fc.fix) {
+        row.appendChild(
+          h(
+            "div",
+            { class: "row", style: "margin-top:6px" },
+            h("button", { class: "btn btn-sm btn-accent", onclick: () => applyFactFix(b) }, "Apply suggested fix"),
+            h("button", { class: "btn btn-sm", onclick: () => { delete state.factCheck[b.id]; renderEditor(); } }, "Dismiss"),
+          ),
+        );
+      } else {
+        row.appendChild(
+          h(
+            "div",
+            { class: "row", style: "margin-top:6px" },
+            h("button", { class: "btn btn-sm", onclick: () => { delete state.factCheck[b.id]; renderEditor(); } }, "Dismiss"),
+          ),
+        );
+      }
+      fields.appendChild(row);
+    }
+
+    // Feedback area: suggest changes to this scene's animation and re-render.
+    if (b.svg && state.caps.feedback) {
+      const ta = h("textarea", {
+        class: "feedback-input",
+        placeholder:
+          "Feedback on this animation — e.g. “open the door more slowly”, “the guest should walk in from the left”, “make the bell ring”",
+        oninput: (e) => {
+          state.feedback[b.id] = e.target.value;
+        },
+      });
+      ta.value = state.feedback[b.id] || "";
+      fields.appendChild(
+        h(
+          "div",
+          { class: "feedback-box" },
+          ta,
+          h(
+            "div",
+            { class: "row" },
+            h("button", { class: "btn btn-sm btn-accent", onclick: (e) => applyFeedback(b, e.target, thumb) }, "Apply feedback & re-render"),
+          ),
+        ),
+      );
+    }
+
+    return h("div", { class: "beat" }, thumb, fields);
+  }
+
+  function inlineInput(label, value, onchange, textarea) {
+    const input = textarea
+      ? h("textarea", { placeholder: label, oninput: (e) => { onchange(e.target.value); scheduleSave(); } })
+      : h("input", { type: "text", placeholder: label, value: value || "", oninput: (e) => { onchange(e.target.value); scheduleSave(); } });
+    if (textarea) input.value = value || "";
+    // Refresh preview on blur to avoid thrashing while typing.
+    input.addEventListener("blur", refreshPreview);
+    return input;
+  }
+
+  // -- storyboard mutations --
+  function addBeat() {
+    const sb = state.project.storyboard;
+    const chId = sb.chapters[0]?.id || "";
+    sb.beats.push({
+      id: "beat-" + Date.now(),
+      chapterId: chId,
+      title: "New scene",
+      captionOne: "",
+      captionTwo: "",
+      takeaway: "",
+      artNote: "",
+      svg: "",
+    });
+    scheduleSave();
+    renderEditor();
+  }
+  function deleteBeat(b) {
+    if (!confirm("Delete this scene?")) return;
+    const sb = state.project.storyboard;
+    sb.beats = sb.beats.filter((x) => x !== b);
+    scheduleSave();
+    renderEditor();
+  }
+  function moveBeat(idx, dir) {
+    const sb = state.project.storyboard;
+    const j = idx + dir;
+    if (j < 0 || j >= sb.beats.length) return;
+    const [item] = sb.beats.splice(idx, 1);
+    sb.beats.splice(j, 0, item);
+    scheduleSave();
+    renderEditor();
+  }
+  function addChapter() {
+    const sb = state.project.storyboard;
+    sb.chapters.push({
+      id: "ch-" + Date.now(),
+      label: "New chapter",
+      question: "",
+      technicalTitle: "",
+      technicalNote: "",
+      sources: [],
+    });
+    scheduleSave();
+    renderEditor();
+  }
+  function deleteChapter(ch) {
+    const sb = state.project.storyboard;
+    if (sb.beats.some((b) => b.chapterId === ch.id)) {
+      if (!confirm("This chapter has scenes. Delete the chapter and move its scenes to the first chapter?")) return;
+      const fallback = sb.chapters.find((c) => c.id !== ch.id)?.id || "";
+      sb.beats.forEach((b) => { if (b.chapterId === ch.id) b.chapterId = fallback; });
+    }
+    sb.chapters = sb.chapters.filter((c) => c !== ch);
+    scheduleSave();
+    renderEditor();
+  }
+
+  function renderCastEditor() {
+    const sb = state.project.storyboard;
+    const wrap = h(
+      "details",
+      { class: "card", style: "margin-bottom:18px" },
+      h("summary", { class: "card-summary" }, `Cast — recurring characters (${sb.cast.length})`),
+      h("div", { class: "muted", style: "font-size:13px;margin:6px 0 10px" }, "Kept visually consistent across every scene's art. Edit a character's look to change it everywhere you redraw."),
+    );
+    sb.cast.forEach((c) => {
+      const visual = h("textarea", {
+        class: "cast-visual",
+        placeholder: "Visual description — colours, shape, features (reused for consistent art)",
+        oninput: (e) => { c.visual = e.target.value; scheduleSave(); },
+      });
+      visual.value = c.visual || "";
+      wrap.appendChild(
+        h(
+          "div",
+          { class: "cast-item" },
+          h(
+            "div",
+            { class: "row" },
+            h("input", { type: "text", value: c.name || "", placeholder: "Name", oninput: (e) => { c.name = e.target.value; scheduleSave(); } }),
+            h("input", { type: "text", value: c.role || "", placeholder: "Role (what they represent)", oninput: (e) => { c.role = e.target.value; scheduleSave(); } }),
+            h("button", { class: "btn btn-sm btn-danger", onclick: () => { sb.cast = sb.cast.filter((x) => x !== c); scheduleSave(); renderEditor(); } }, "×"),
+          ),
+          visual,
+        ),
+      );
+    });
+    wrap.appendChild(h("button", { class: "btn btn-sm", onclick: () => { sb.cast.push({ name: "", role: "", visual: "" }); scheduleSave(); renderEditor(); } }, "+ Add character"));
+    return wrap;
+  }
+
+  function renderGlossaryEditor() {
+    const sb = state.project.storyboard;
+    const wrap = h("div", { class: "card", style: "margin-top:20px" }, h("h2", {}, "Glossary"));
+    sb.glossary.forEach((g) => {
+      wrap.appendChild(
+        h(
+          "div",
+          { class: "gloss-item" },
+          h("input", { type: "text", value: g.term, placeholder: "Term", oninput: (e) => { g.term = e.target.value; scheduleSave(); } }),
+          h("input", { type: "text", value: g.def, placeholder: "Definition", oninput: (e) => { g.def = e.target.value; scheduleSave(); } }),
+          h("button", { class: "btn btn-sm btn-danger", onclick: () => { sb.glossary = sb.glossary.filter((x) => x !== g); scheduleSave(); renderEditor(); } }, "×"),
+        ),
+      );
+    });
+    wrap.appendChild(h("button", { class: "btn btn-sm", onclick: () => { sb.glossary.push({ term: "", def: "" }); scheduleSave(); renderEditor(); } }, "+ Add term"));
+    return wrap;
+  }
+
+  async function generateStoryboard(btn, regen) {
+    const p = state.project;
+    if (regen && !confirm("Regenerate the whole storyboard? This replaces all scenes and loses current art.")) return;
+    busy(btn, true, "Generating…");
+    setActivity("Designing the storyboard…");
+    try {
+      const { storyboard } = await api("/api/llm/storyboard", {
+        method: "POST",
+        body: { subject: p.subject, chosen: p.narrative.chosen },
+      });
+      p.storyboard.title = storyboard.title || p.storyboard.title;
+      p.storyboard.subtitle = storyboard.subtitle || p.storyboard.subtitle;
+      p.storyboard.cast = storyboard.cast || [];
+      p.storyboard.chapters = storyboard.chapters;
+      p.storyboard.beats = storyboard.beats;
+      p.storyboard.glossary = storyboard.glossary;
+      scheduleSave();
+      renderEditor();
+      toast("Storyboard generated — now draw the scene art");
+    } catch (err) {
+      toast(err.message, true);
+    } finally {
+      clearActivity();
+      busy(btn, false, "Generate storyboard");
+    }
+  }
+
+  function apiRefine(b, feedback) {
+    return api("/api/llm/refine-art", {
+      method: "POST",
+      body: {
+        subject: state.project.subject,
+        chosen: state.project.narrative.chosen,
+        beat: b,
+        feedback: feedback || "",
+        cast: state.project.storyboard.cast || [],
+      },
+    });
+  }
+
+  async function regenArt(b, btn, thumb) {
+    const twoStep = state.caps.visualCheck;
+    busy(btn, true, "Drawing…");
+    if (thumb) thumb.innerHTML = '<div class="ph"><span class="thumb-spin"></span></div>';
+    beatBusy(b, twoStep ? "Drawing the scene… (step 1 of 2)" : "Drawing the scene…");
+    try {
+      const { svg } = await api("/api/llm/beat-art", {
+        method: "POST",
+        body: {
+          subject: state.project.subject,
+          chosen: state.project.narrative.chosen,
+          beat: b,
+          cast: state.project.storyboard.cast || [],
+        },
+      });
+      b.svg = svg;
+      if (thumb) thumb.innerHTML = svg;
+      scheduleSave();
+      // Automatically run the visual animation check when a browser is available.
+      if (twoStep) {
+        busy(btn, true, "Checking…");
+        beatStep(b, "Reviewing the animation… (step 2 of 2)");
+        try {
+          const r = await apiRefine(b, "");
+          b.svg = r.svg;
+          b._lastCritique = r.critique || "Looks good.";
+          if (thumb) thumb.innerHTML = r.svg;
+          scheduleSave();
+          toast("Scene drawn & auto-checked");
+        } catch (e) {
+          toast("Scene drawn; auto-check skipped: " + e.message);
+        }
+      } else {
+        toast("Scene drawn");
+      }
+    } catch (err) {
+      if (thumb) thumb.innerHTML = '<div class="ph">' + (b.artNote || "No art yet") + "</div>";
+      toast(err.message, true);
+    } finally {
+      beatClear(b);
+      busy(btn, false, b.svg ? "↻ Art" : "✎ Draw art");
+      renderEditor();
+    }
+  }
+
+  async function recheckArt(b, btn) {
+    busy(btn, true, "Checking…");
+    beatBusy(b, "Reviewing the animation…");
+    try {
+      const r = await apiRefine(b, "");
+      b.svg = r.svg;
+      b._lastCritique = r.critique || "Looks good.";
+      scheduleSave();
+      toast("Animation re-checked");
+    } catch (err) {
+      toast(err.message, true);
+    } finally {
+      beatClear(b);
+      busy(btn, false, "✓ Re-check");
+      renderEditor();
+    }
+  }
+
+  async function applyFeedback(b, btn) {
+    const fb = (state.feedback[b.id] || "").trim();
+    if (!fb) return toast("Type some feedback first", true);
+    busy(btn, true, "Re-rendering…");
+    beatBusy(b, "Applying your feedback…");
+    try {
+      const r = await apiRefine(b, fb);
+      b.svg = r.svg;
+      b._lastCritique = r.critique || "Applied: " + fb;
+      state.feedback[b.id] = "";
+      scheduleSave();
+      toast("Feedback applied");
+    } catch (err) {
+      toast(err.message, true);
+    } finally {
+      beatClear(b);
+      busy(btn, false, "Apply feedback & re-render");
+      renderEditor();
+    }
+  }
+
+  function openScenePreview(b) {
+    if (!b.svg) return;
+    const stage = h("div", { class: "scene-modal-stage" });
+    stage.innerHTML = b.svg;
+    function replay() {
+      const s = stage.querySelector("svg");
+      if (s && s.setCurrentTime) {
+        try { s.setCurrentTime(0); if (s.unpauseAnimations) s.unpauseAnimations(); } catch {}
+      }
+    }
+    const box = h(
+      "div",
+      { class: "scene-modal-box" },
+      h(
+        "div",
+        { class: "scene-modal-head" },
+        h("strong", {}, b.title || "Scene"),
+        h(
+          "div",
+          { class: "row" },
+          h("button", { class: "btn btn-sm", onclick: replay }, "↺ Replay"),
+          h("button", { class: "btn btn-sm", onclick: close }, "✕ Close"),
+        ),
+      ),
+      stage,
+      (b.captionOne || b.captionTwo) &&
+        h(
+          "div",
+          { class: "scene-modal-caps" },
+          h("p", { class: "c1" }, b.captionOne || ""),
+          b.captionTwo && h("p", { class: "c2" }, b.captionTwo),
+        ),
+    );
+    const modal = h(
+      "div",
+      { class: "scene-modal", onclick: (e) => { if (e.target === modal) close(); } },
+      box,
+    );
+    function onKey(e) { if (e.key === "Escape") close(); }
+    function close() {
+      document.removeEventListener("keydown", onKey);
+      modal.remove();
+    }
+    document.addEventListener("keydown", onKey);
+    document.body.appendChild(modal);
+  }
+
+  function cancelBatch() {
+    state.batchCancel = true;
+    setActivity("Finishing the current scene, then stopping…");
+  }
+
+  const BATCH_CONCURRENCY = 3; // scenes drawn in parallel
+
+  function thumbFor(id) {
+    const sel = window.CSS && CSS.escape ? CSS.escape(id) : id.replace(/"/g, '\\"');
+    return view.querySelector('.thumb[data-beat-id="' + sel + '"]');
+  }
+
+  async function drawAllScenes() {
+    if (state.batchRunning) return;
+    const sb = state.project.storyboard;
+    let todo = sb.beats.filter((b) => !b.svg);
+    const redraw = todo.length === 0;
+    if (redraw) {
+      if (!sb.beats.length) return toast("Add some scenes first", true);
+      if (!confirm(`All ${sb.beats.length} scenes already have art. Redraw every one?`)) return;
+      todo = sb.beats.slice();
+    }
+    const twoStep = state.caps.visualCheck;
+    const total = todo.length;
+
+    state.batchRunning = true;
+    state.batchCancel = false;
+    document.body.classList.add("batch-busy"); // lock editing + navigation
+    todo.forEach((b) => state.drawing.add(b.id));
+    renderEditor();
+
+    let done = 0;
+    let failed = 0;
+    let next = 0;
+    const updateActivity = () =>
+      setActivity(
+        `Drawing scenes… ${done} of ${total} done` + (failed ? ` (${failed} failed)` : ""),
+        cancelBatch,
+      );
+    updateActivity();
+
+    // Serialize saves so concurrent workers don't race overlapping PUTs.
+    let saveChain = Promise.resolve();
+    const serialSave = () => {
+      saveChain = saveChain.then(() => doSave().catch(() => {}));
+      return saveChain;
+    };
+
+    async function worker() {
+      while (!state.batchCancel) {
+        const i = next++;
+        if (i >= total) return;
+        const b = todo[i];
+        try {
+          const { svg } = await api("/api/llm/beat-art", {
+            method: "POST",
+            body: {
+              subject: state.project.subject,
+              chosen: state.project.narrative.chosen,
+              beat: b,
+              cast: sb.cast || [],
+            },
+          });
+          b.svg = svg;
+          const t1 = thumbFor(b.id);
+          if (t1) t1.innerHTML = svg;
+          if (twoStep && !state.batchCancel) {
+            try {
+              const r = await apiRefine(b, "");
+              b.svg = r.svg;
+              b._lastCritique = r.critique || "Looks good.";
+              const t2 = thumbFor(b.id);
+              if (t2) t2.innerHTML = r.svg;
+            } catch {
+              /* keep the drawn art if the auto-check fails */
+            }
+          }
+          serialSave();
+          done++;
+        } catch (err) {
+          failed++;
+          toast(`A scene failed: ${err.message}`, true);
+        } finally {
+          state.drawing.delete(b.id);
+          if (!b.svg) {
+            const t = thumbFor(b.id);
+            if (t) t.innerHTML = '<div class="ph">' + (b.artNote || "No art yet") + "</div>";
+          }
+          updateActivity();
+        }
+      }
+    }
+
+    const workers = [];
+    for (let w = 0; w < Math.min(BATCH_CONCURRENCY, total); w++) workers.push(worker());
+    await Promise.all(workers);
+    await saveChain;
+
+    const cancelled = state.batchCancel;
+    state.batchRunning = false;
+    state.batchCancel = false;
+    todo.forEach((b) => state.drawing.delete(b.id));
+    document.body.classList.remove("batch-busy");
+    clearActivity();
+    renderEditor();
+    toast(
+      cancelled
+        ? `Stopped — ${done} of ${total} drawn`
+        : `Done — ${done} scene${done === 1 ? "" : "s"} drawn${failed ? `, ${failed} failed` : ""}`,
+    );
+  }
+
+  function apiFactCheck(b) {
+    const chapter =
+      (state.project.storyboard.chapters || []).find((c) => c.id === b.chapterId) || {};
+    return api("/api/llm/fact-check", {
+      method: "POST",
+      body: {
+        subject: state.project.subject,
+        chosen: state.project.narrative.chosen,
+        beat: b,
+        chapter,
+      },
+    });
+  }
+
+  async function factCheckBeat(b, btn) {
+    busy(btn, true, "Checking…");
+    setActivity("Fact-checking the scene…");
+    try {
+      const r = await apiFactCheck(b);
+      state.factCheck[b.id] = r;
+      toast(
+        r.verdict === "ok" ? "Looks accurate" : "Possible accuracy issue — see note",
+        r.verdict === "wrong",
+      );
+    } catch (err) {
+      toast(err.message, true);
+    } finally {
+      clearActivity();
+      busy(btn, false, "✓ Fact-check");
+      renderEditor();
+    }
+  }
+
+  function applyFactFix(b) {
+    const fc = state.factCheck[b.id];
+    if (!fc || !fc.fix) return;
+    Object.assign(b, fc.fix);
+    delete state.factCheck[b.id];
+    scheduleSave();
+    refreshPreview();
+    renderEditor();
+    toast("Applied suggested fix");
+  }
+
+  async function factCheckAll() {
+    if (state.batchRunning) return;
+    const sb = state.project.storyboard;
+    const items = sb.beats.slice();
+    if (!items.length) return toast("No scenes to check", true);
+    state.batchRunning = true;
+    state.batchCancel = false;
+    document.body.classList.add("batch-busy");
+    renderEditor();
+    let done = 0;
+    let failed = 0;
+    let flagged = 0;
+    let next = 0;
+    const total = items.length;
+    const upd = () =>
+      setActivity(
+        `Fact-checking… ${done} of ${total} done` + (flagged ? ` · ${flagged} flagged` : ""),
+        cancelBatch,
+      );
+    upd();
+    async function worker() {
+      while (!state.batchCancel) {
+        const i = next++;
+        if (i >= total) return;
+        const b = items[i];
+        try {
+          const r = await apiFactCheck(b);
+          state.factCheck[b.id] = r;
+          if (r.verdict !== "ok") flagged++;
+          done++;
+        } catch {
+          failed++;
+        } finally {
+          upd();
+        }
+      }
+    }
+    const ws = [];
+    for (let w = 0; w < Math.min(3, total); w++) ws.push(worker());
+    await Promise.all(ws);
+    const cancelled = state.batchCancel;
+    state.batchRunning = false;
+    state.batchCancel = false;
+    document.body.classList.remove("batch-busy");
+    clearActivity();
+    renderEditor();
+    toast(
+      cancelled
+        ? `Stopped — ${done} checked`
+        : `Checked ${done} · ${flagged} flagged${failed ? `, ${failed} failed` : ""}`,
+      flagged > 0,
+    );
+  }
+
+  async function regenCopy(b, btn) {
+    const instruction = prompt("How should this scene's text change?", "Make the captions punchier");
+    if (!instruction) return;
+    busy(btn, true, "Rewriting…");
+    setActivity("Rewriting the scene text…");
+    try {
+      const { beat } = await api("/api/llm/revise-copy", {
+        method: "POST",
+        body: { subject: state.project.subject, chosen: state.project.narrative.chosen, beat: b, instruction },
+      });
+      Object.assign(b, beat);
+      scheduleSave();
+      renderEditor();
+      toast("Scene text updated");
+    } catch (err) {
+      toast(err.message, true);
+    } finally {
+      clearActivity();
+      busy(btn, false, "↻ Text");
+    }
+  }
+
+  // -- preview --
+  function storyFromProject(p) {
+    const sb = p.storyboard;
+    return {
+      title: sb.title || p.name,
+      subtitle: sb.subtitle,
+      navigationHint: sb.navigationHint,
+      chapters: sb.chapters,
+      beats: sb.beats,
+      glossary: sb.glossary,
+    };
+  }
+  let previewInst = null;
+  function refreshPreview() {
+    const host = $("#preview-host");
+    if (!host || !window.StoryPlayer) return;
+    if (previewInst) previewInst.destroy();
+    previewInst = window.StoryPlayer.mount(host, storyFromProject(state.project), {
+      autoplay: false,
+      drawing: (id) => state.drawing.has(id),
+      drawingLabel: (id) => state.drawingLabel[id],
+    });
+  }
+
+  // ===========================================================================
+  // PHASE 3 — BUILD
+  // ===========================================================================
+  function renderBuild(root) {
+    const p = state.project;
+    root.appendChild(
+      h(
+        "div",
+        { class: "row", style: "margin-bottom:14px" },
+        h("button", { class: "btn btn-primary", onclick: (e) => buildStory(e.target) }, "Build / Rebuild"),
+        h("button", { class: "btn btn-accent", id: "dl-html", onclick: downloadHtml, disabled: true }, "⤓ Download HTML"),
+        h("button", { class: "btn", onclick: () => goPhase("storyboard") }, "← Back to storyboard"),
+      ),
+    );
+    const frameWrap = h("div", { id: "build-wrap" });
+    root.appendChild(frameWrap);
+    // Auto-build on entry.
+    buildStory(null);
+  }
+
+  async function buildStory(btn) {
+    if (btn) busy(btn, true, "Building…");
+    setActivity("Building the story file…");
+    try {
+      const { html } = await api(`/api/projects/${state.project.id}/export`, { method: "POST" });
+      state._builtHtml = html;
+      const wrap = $("#build-wrap");
+      wrap.innerHTML = "";
+      const frame = h("iframe", { class: "build-frame", title: "Story preview" });
+      wrap.appendChild(frame);
+      state._buildFrame = frame;
+      frame.addEventListener("load", () => {
+        fitBuildFrame(frame);
+        // Re-measure after fonts/SVG settle.
+        setTimeout(() => fitBuildFrame(frame), 300);
+        setTimeout(() => fitBuildFrame(frame), 1000);
+      });
+      frame.srcdoc = html;
+      const dl = $("#dl-html");
+      if (dl) dl.disabled = false;
+      saveStatus.textContent = "Saved";
+    } catch (err) {
+      toast(err.message, true);
+    } finally {
+      clearActivity();
+      if (btn) busy(btn, false, "Build / Rebuild");
+    }
+  }
+
+  // Size the build iframe to fit its content so the whole story page is visible.
+  function fitBuildFrame(frame) {
+    if (!frame || !frame.isConnected) return;
+    try {
+      const doc = frame.contentDocument;
+      if (!doc || !doc.body) return;
+      const h2 = Math.max(
+        doc.documentElement.scrollHeight,
+        doc.body.scrollHeight,
+      );
+      if (h2 && Math.abs(h2 - frame.clientHeight) > 2) {
+        frame.style.height = h2 + "px";
+      }
+    } catch {
+      /* cross-origin shouldn't happen for srcdoc; ignore */
+    }
+  }
+
+  function downloadHtml() {
+    if (!state._builtHtml) return;
+    const name = (state.project.storyboard.title || state.project.name || "story")
+      .toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "story";
+    downloadBlob(state._builtHtml, name + ".html", "text/html");
+  }
+
+  function exportProjectJson() {
+    const p = state.project;
+    const name = (p.name || "story").toLowerCase().replace(/[^a-z0-9]+/g, "-") || "story";
+    downloadBlob(JSON.stringify(p, null, 2), name + ".sscproj.json", "application/json");
+  }
+
+  function downloadBlob(content, filename, type) {
+    const blob = new Blob([content], { type });
+    const url = URL.createObjectURL(blob);
+    const a = h("a", { href: url, download: filename });
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  // ---- busy helper ----------------------------------------------------------
+  function busy(btn, on, label) {
+    if (!btn) return;
+    if (on) {
+      btn.disabled = true;
+      btn.classList.add("busy");
+      btn.innerHTML = '<span class="spinner"></span>' + (label || "Working…");
+    } else {
+      btn.disabled = false;
+      btn.classList.remove("busy");
+      btn.textContent = label || "Done";
+    }
+  }
+
+  // ---- boot -----------------------------------------------------------------
+  $("#brand").addEventListener("click", () => {
+    if (state.batchRunning) return toast("Cancel the batch first", true);
+    renderHome();
+  });
+  let resizeTimer = null;
+  window.addEventListener("resize", () => {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(() => {
+      if (state._buildFrame) fitBuildFrame(state._buildFrame);
+    }, 150);
+  });
+  refreshLlmStatus();
+  refreshCaps();
+  renderHome();
+})();
