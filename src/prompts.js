@@ -74,15 +74,51 @@ Shape:
   };
 }
 
+// ---- Phase 1.5: analyze an author-supplied analogy -------------------------
+
+export function analyzeAnalogyPrompt(subject, candidate) {
+  return {
+    system: SYSTEM_STORY_DESIGNER,
+    user: `${subjectBlock(subject)}
+
+The author wants to anchor the explainer on THIS analogy (use it as given — do not replace it):
+Title: ${candidate.title || "(untitled)"}
+Description: ${candidate.pitch || "(none)"}
+
+Work out a FAITHFUL mapping from this analogy onto the real system, and capture the author's intent precisely.
+
+Critical fidelity rules:
+- Respect the analogy exactly as written. Do NOT invent extra characters or concepts it doesn't imply.
+- If ONE thing in the analogy plays several roles — e.g. the SAME person who buys, rents, or hires a car depending on the situation — say so explicitly. Do NOT split it into separate characters.
+- Note where the analogy should not be taken literally.
+
+Return:
+- "mapping": array of [analogyElement, technicalConcept, whatItEstablishes] triples (4-8 rows)
+- "notes": 1-3 sentences stating THE single point of the analogy and any nuance to preserve (especially any element that represents several things, or must stay a single actor)
+
+${JSON_RULES}
+
+Shape:
+{"mapping":[["...","...","..."]],"notes":"..."}`,
+  };
+}
+
 // ---- Phase 2: storyboard ----------------------------------------------------
 
 export function storyboardPrompt(subject, chosen) {
+  const notes = chosen && chosen.notes ? String(chosen.notes).trim() : "";
   return {
     system: SYSTEM_STORY_DESIGNER,
     user: `${subjectBlock(subject)}
 
 The author has chosen this analogy to anchor the explainer:
 ${JSON.stringify(chosen, null, 2)}
+${notes ? `\nAUTHOR'S INTENT — honour this above all (it states the point and the nuances to preserve):\n"${notes}"\n` : ""}
+FIDELITY RULES (critical):
+- Use the author's analogy EXACTLY as given. Do not substitute a different analogy.
+- Do NOT invent characters or concepts the analogy and its mapping don't contain.
+- If one element represents several things (e.g. the SAME person doing different things in different situations), keep it as ONE recurring character playing those roles across scenes — do NOT fragment it into separate people.
+- Stay true to "the point" above; every scene should serve it.
 
 Design a storyboard for a narrated animated explainer built on this analogy. It should be charming and fun, with recurring characters that FIT THE ANALOGY'S WORLD (they need not be robots or people — they might be animals, plants, vehicles, sea creatures, food, etc.), expressive faces, a small mascot/sidekick if it fits, and light humour.
 

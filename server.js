@@ -148,6 +148,12 @@ app.post("/api/llm/refine-analogy", h(async (req, res) => {
   });
 }));
 
+app.post("/api/llm/analyze-analogy", h(async (req, res) => {
+  if (!requireLlm(req, res)) return;
+  const { subject, candidate } = req.body || {};
+  res.json(await llm.analyzeAnalogy(subject || {}, candidate || {}, llmFromReq(req)));
+}));
+
 app.post("/api/llm/storyboard", h(async (req, res) => {
   if (!requireLlm(req, res)) return;
   const { subject, chosen } = req.body || {};

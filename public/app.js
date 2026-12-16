@@ -597,6 +597,88 @@
   // ===========================================================================
   // PHASE 2 — STORYBOARD
   // ===========================================================================
+  function renderAnalogyReview(root) {
+    const chosen = state.project.narrative.chosen;
+    if (!Array.isArray(chosen.mapping)) chosen.mapping = [];
+
+    const card = h("div", { class: "card", style: "max-width:880px" });
+    card.appendChild(h("h2", {}, "Review your analogy"));
+    card.appendChild(
+      h("p", { class: "muted", style: "margin-top:-6px" },
+        "Confirm how the analogy maps to the real system before generating scenes. Getting this right keeps the story faithful — e.g. note when one character plays several roles rather than being split into separate people."),
+    );
+    card.appendChild(h("h3", { style: "margin:6px 0 2px" }, chosen.title || "Untitled analogy"));
+
+    const pitch = h("textarea", { oninput: (e) => { chosen.pitch = e.target.value; scheduleSave(); } });
+    pitch.value = chosen.pitch || "";
+    card.appendChild(h("label", { class: "field" }, h("span", {}, "Analogy description"), pitch));
+
+    card.appendChild(
+      h("div", { class: "row", style: "justify-content:space-between;align-items:center" },
+        h("span", { style: "font-weight:600;font-size:13px" }, "Mapping — analogy → real system"),
+        canFeedback() &&
+          h("button", { class: "btn btn-sm", onclick: (e) => analyzeAnalogy(e.target) }, chosen.mapping.length ? "↻ Re-analyze" : "✦ Analyze my analogy"),
+      ),
+    );
+
+    const mapWrap = h("div", { class: "map-editor" });
+    const mapInput = (row, idx) =>
+      h("input", { type: "text", value: row[idx] || "", oninput: (e) => { row[idx] = e.target.value; scheduleSave(); } });
+    if (chosen.mapping.length) {
+      mapWrap.appendChild(h("div", { class: "map-row map-head" }, h("span", {}, "In the analogy"), h("span", {}, "In the real system"), h("span", {}, "Establishes"), h("span", {})));
+      chosen.mapping.forEach((row, i) => {
+        if (!Array.isArray(row)) return;
+        mapWrap.appendChild(
+          h("div", { class: "map-row" },
+            mapInput(row, 0), mapInput(row, 1), mapInput(row, 2),
+            h("button", { class: "btn btn-sm btn-danger", onclick: () => { chosen.mapping.splice(i, 1); scheduleSave(); renderEditor(); } }, "×"),
+          ),
+        );
+      });
+    } else {
+      mapWrap.appendChild(h("p", { class: "muted", style: "font-size:13px" }, "No mapping yet. Click “Analyze my analogy” to have the model propose one (and flag any element that represents several things), or add rows manually."));
+    }
+    card.appendChild(mapWrap);
+    card.appendChild(h("button", { class: "btn btn-sm", onclick: () => { chosen.mapping.push(["", "", ""]); scheduleSave(); renderEditor(); } }, "+ Add mapping row"));
+
+    const notes = h("textarea", {
+      placeholder: "The single point of the analogy, and anything to preserve — e.g. “It's the SAME person who buys, rents, or hires a car depending on the situation; don't split them into different people.”",
+      oninput: (e) => { chosen.notes = e.target.value; scheduleSave(); },
+    });
+    notes.value = chosen.notes || "";
+    card.appendChild(h("label", { class: "field", style: "margin-top:14px" }, h("span", {}, "The point & notes to preserve"), notes));
+
+    card.appendChild(
+      h("div", { class: "row", style: "margin-top:8px" },
+        h("button", { class: "btn btn-primary", onclick: (e) => generateStoryboard(e.target) }, "Generate storyboard →"),
+        h("button", { class: "btn", onclick: () => goPhase("narrative") }, "← Back to narrative"),
+      ),
+    );
+    root.appendChild(card);
+  }
+
+  async function analyzeAnalogy(btn) {
+    const chosen = state.project.narrative.chosen;
+    busy(btn, true, "Analyzing…");
+    setActivity("Analyzing the analogy…");
+    try {
+      const r = await api("/api/llm/analyze-analogy", {
+        method: "POST",
+        body: withLlm({ subject: state.project.subject, candidate: chosen }),
+      });
+      if (Array.isArray(r.mapping) && r.mapping.length) chosen.mapping = r.mapping;
+      if (r.notes && !(chosen.notes || "").trim()) chosen.notes = r.notes;
+      scheduleSave();
+      toast("Analogy analyzed — review the mapping and the point");
+    } catch (err) {
+      toast(err.message, true);
+    } finally {
+      clearActivity();
+      busy(btn, false, "✦ Analyze my analogy");
+      renderEditor();
+    }
+  }
+
   function renderStoryboard(root) {
     const p = state.project;
     const sb = p.storyboard;
@@ -610,15 +692,7 @@
     }
 
     if (!sb.beats.length) {
-      root.appendChild(
-        h(
-          "div",
-          { class: "card" },
-          h("h2", {}, "Generate the storyboard"),
-          h("p", { class: "muted" }, `Based on your analogy: “${p.narrative.chosen.title}”. You'll be able to edit every scene.`),
-          h("button", { class: "btn btn-primary", onclick: (e) => generateStoryboard(e.target) }, "Generate storyboard"),
-        ),
-      );
+      renderAnalogyReview(root);
       return;
     }
 

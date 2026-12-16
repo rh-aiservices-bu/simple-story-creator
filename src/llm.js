@@ -12,6 +12,7 @@ import OpenAI from "openai";
 import {
   analogiesPrompt,
   refineAnalogyPrompt,
+  analyzeAnalogyPrompt,
   storyboardPrompt,
   reviseCopyPrompt,
   beatArtPrompt,
@@ -221,6 +222,14 @@ export async function refineAnalogy(subject, candidate, instruction, llm) {
     pitch: c.pitch || candidate.pitch,
     mapping: Array.isArray(c.mapping) ? c.mapping : candidate.mapping || [],
     breaksDown: c.breaksDown || candidate.breaksDown || "",
+  };
+}
+
+export async function analyzeAnalogy(subject, candidate, llm) {
+  const data = await completeJson(analyzeAnalogyPrompt(subject, candidate), { llm });
+  return {
+    mapping: Array.isArray(data.mapping) ? data.mapping : [],
+    notes: data.notes || "",
   };
 }
 
