@@ -13,6 +13,7 @@
   },
   "dependencies": {
     "@anthropic-ai/vertex-sdk": "^1.2.0",
-    "express": "^5.1.0"
+    "express": "^5.1.0",
+    "openai": "^6.49.0"
   }
 }

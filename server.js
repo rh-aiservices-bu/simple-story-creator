@@ -98,88 +98,108 @@ app.delete("/api/projects/:id", h(async (req, res) => {
 
 // ---- LLM --------------------------------------------------------------------
 
-function requireLlm(res) {
-  if (!llm.hasCredentials()) {
-    res
-      .status(503)
-      .json({
-        error:
-          "Vertex is not configured — set ANTHROPIC_VERTEX_PROJECT_ID and ensure Google ADC is available.",
-      });
-    return false;
+// A valid custom provider supplied by the browser (endpoint + model; key optional
+// for keyless gateways). Credentials are used for this request only, never stored.
+function llmFromReq(req) {
+  const l = req.body && req.body.llm;
+  if (l && typeof l === "object" && l.endpoint && l.model) {
+    return {
+      endpoint: String(l.endpoint),
+      apiKey: l.apiKey ? String(l.apiKey) : "",
+      model: String(l.model),
+    };
   }
-  return true;
+  return null;
 }
 
+// A request is served if it carries a custom provider OR the server has a default.
+function requireLlm(req, res) {
+  if (llmFromReq(req) || llm.hasCredentials()) return true;
+  res.status(503).json({
+    error:
+      "No model configured. Set a custom endpoint in the app (Model menu), or configure the server default (ANTHROPIC_VERTEX_PROJECT_ID + Google ADC).",
+  });
+  return false;
+}
+
+// List models for a custom OpenAI-compatible endpoint (for the Model picker).
+app.post("/api/llm/models", h(async (req, res) => {
+  const { endpoint, apiKey } = req.body || {};
+  if (!endpoint) return res.status(400).json({ error: "An endpoint URL is required." });
+  try {
+    const models = await llm.listModels({ endpoint: String(endpoint), apiKey: apiKey ? String(apiKey) : "" });
+    res.json({ models });
+  } catch (err) {
+    res.status(502).json({ error: `Could not list models: ${err.message || err}` });
+  }
+}));
+
 app.post("/api/llm/analogies", h(async (req, res) => {
-  if (!requireLlm(res)) return;
+  if (!requireLlm(req, res)) return;
   const { subject, count } = req.body || {};
-  res.json({ candidates: await llm.generateAnalogies(subject || {}, count) });
+  res.json({ candidates: await llm.generateAnalogies(subject || {}, count, llmFromReq(req)) });
 }));
 
 app.post("/api/llm/refine-analogy", h(async (req, res) => {
-  if (!requireLlm(res)) return;
+  if (!requireLlm(req, res)) return;
   const { subject, candidate, instruction } = req.body || {};
   res.json({
-    candidate: await llm.refineAnalogy(subject || {}, candidate || {}, instruction || ""),
+    candidate: await llm.refineAnalogy(subject || {}, candidate || {}, instruction || "", llmFromReq(req)),
   });
 }));
 
 app.post("/api/llm/storyboard", h(async (req, res) => {
-  if (!requireLlm(res)) return;
+  if (!requireLlm(req, res)) return;
   const { subject, chosen } = req.body || {};
-  res.json({ storyboard: await llm.generateStoryboard(subject || {}, chosen || {}) });
+  res.json({ storyboard: await llm.generateStoryboard(subject || {}, chosen || {}, llmFromReq(req)) });
 }));
 
 app.post("/api/llm/revise-copy", h(async (req, res) => {
-  if (!requireLlm(res)) return;
+  if (!requireLlm(req, res)) return;
   const { subject, chosen, beat, instruction } = req.body || {};
   res.json({
-    beat: await llm.reviseBeatCopy(subject || {}, chosen || {}, beat || {}, instruction || ""),
+    beat: await llm.reviseBeatCopy(subject || {}, chosen || {}, beat || {}, instruction || "", llmFromReq(req)),
   });
 }));
 
 app.post("/api/llm/fact-check", h(async (req, res) => {
-  if (!requireLlm(res)) return;
+  if (!requireLlm(req, res)) return;
   const { subject, chosen, beat, chapter } = req.body || {};
-  res.json(await llm.factCheckBeat(subject || {}, chosen || {}, beat || {}, chapter || {}));
+  res.json(await llm.factCheckBeat(subject || {}, chosen || {}, beat || {}, chapter || {}, llmFromReq(req)));
 }));
 
 app.post("/api/llm/beat-art", h(async (req, res) => {
-  if (!requireLlm(res)) return;
+  if (!requireLlm(req, res)) return;
   const { subject, chosen, beat, palette, cast } = req.body || {};
   res.json({
-    svg: await llm.generateBeatArt(subject || {}, chosen || {}, beat || {}, palette, cast),
+    svg: await llm.generateBeatArt(subject || {}, chosen || {}, beat || {}, palette, cast, llmFromReq(req)),
   });
 }));
 
-// Capabilities for the animation tools.
-//   visualCheck: can render frames and do a vision-based critique (needs a browser)
-//   feedback:    can refine from author feedback (always, if LLM configured)
+// Capabilities the client combines with its own provider state:
+//   browser:   the server can render animation frames (needs a headless browser)
+//   serverLlm: the server has a default (Vertex) model configured
 app.get("/api/llm/animation-capabilities", h(async (req, res) => {
-  const llmOk = llm.hasCredentials();
-  res.json({
-    visualCheck: llmOk && (await browserAvailable()),
-    feedback: llmOk,
-  });
+  res.json({ browser: await browserAvailable(), serverLlm: llm.hasCredentials() });
 }));
 
 // Refine a scene's animation. If a browser is available, render frames and do a
 // vision-based pass; otherwise, if feedback text is given, refine from source.
 // `feedback` is optional author direction; without it this is an auto-critique.
 app.post("/api/llm/refine-art", h(async (req, res) => {
-  if (!requireLlm(res)) return;
+  if (!requireLlm(req, res)) return;
+  const provider = llmFromReq(req);
   const { subject, chosen, beat, feedback, cast } = req.body || {};
   const svg = beat && beat.svg;
   if (!svg) return res.status(400).json({ error: "This scene has no art to refine yet." });
 
   if (await browserAvailable()) {
     const frames = await renderFrames(svg);
-    const out = await llm.refineArtFromFrames(subject || {}, chosen || {}, beat, frames, feedback, cast);
+    const out = await llm.refineArtFromFrames(subject || {}, chosen || {}, beat, frames, feedback, cast, provider);
     return res.json(out);
   }
   if (feedback && feedback.trim()) {
-    const out = await llm.refineArtFromText(subject || {}, chosen || {}, beat, feedback, cast);
+    const out = await llm.refineArtFromText(subject || {}, chosen || {}, beat, feedback, cast, provider);
     return res.json(out);
   }
   res

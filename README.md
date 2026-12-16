@@ -71,11 +71,20 @@ openshift/             Containerfile + Deployment/Service/Route/PVC/Secret
 
 ### The LLM provider
 
-The tool generates with **Claude on Google Cloud Vertex AI** via the Anthropic Vertex SDK
-(`src/llm.js`). Authentication is **Google Application Default Credentials (ADC)** — there is **no
-static API key** to paste anywhere. All model calls are proxied through the backend, so the browser
-never holds credentials. The provider is isolated to one file (`src/llm.js`), so swapping it to a
-different backend is a contained change.
+The tool supports **two backends**:
+
+- **Server default — Claude on Google Cloud Vertex AI** via the Anthropic Vertex SDK, authenticated
+  with **Google ADC** (no static API key). Configure it once on the server; everyone uses it.
+- **Bring-your-own — any OpenAI-compatible endpoint**, chosen per user from the **Model** menu in
+  the top bar. Enter an endpoint URL + (optional) API key, click **Connect** to list the available
+  models, and pick one. These credentials **stay in your browser tab only** (sessionStorage) — they
+  are sent with each request, used once, and **never saved to the server or into a project**. This
+  lets a no-auth OpenShift deployment serve everyone: each person points at their own internal
+  gateway (e.g. an on-prem/MaaS model server) without needing the server's default account.
+
+All model calls are proxied through the backend (the browser never holds the *default* credentials;
+custom credentials are held only in the browser and forwarded per request). The provider logic is
+isolated to `src/llm.js`.
 
 **Prerequisites**
 

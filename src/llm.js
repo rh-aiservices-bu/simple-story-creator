@@ -1,20 +1,14 @@
-// LLM wrapper for the story-creation tasks, using Claude on Google Cloud
-// Vertex AI via the Anthropic Vertex SDK. This is the same model family this
-// environment uses (Claude Opus 4.8 on Vertex).
+// LLM wrapper with two backends:
+//   - DEFAULT: Claude on Google Cloud Vertex AI (server-side ADC, no API key).
+//   - CUSTOM:  any OpenAI-compatible endpoint, supplied PER REQUEST by the user
+//              (endpoint + key + model). Credentials live in the user's browser,
+//              are sent with each request, used once, and never persisted here.
 //
-// Auth is Google Application Default Credentials (ADC) — no static API key.
-//   - Local:      `gcloud auth application-default login`
-//   - OpenShift:  a GCP service account (Workload Identity or a mounted SA key
-//                 via GOOGLE_APPLICATION_CREDENTIALS). See README.
-//
-// Env:
-//   ANTHROPIC_VERTEX_PROJECT_ID  required — GCP project id
-//   CLOUD_ML_REGION              Vertex region (default "global")
-//   ANTHROPIC_VERTEX_MODEL       model id (default from ANTHROPIC_DEFAULT_OPUS_MODEL
-//                                or "claude-opus-4-8")
-//   VERTEX_MAX_TOKENS            output-token cap per call (default 16000)
+// A request carries a custom provider as `llm = { endpoint, apiKey, model }`.
+// When absent, the default Vertex backend is used.
 
 import { AnthropicVertex } from "@anthropic-ai/vertex-sdk";
+import OpenAI from "openai";
 import {
   analogiesPrompt,
   refineAnalogyPrompt,
@@ -30,89 +24,80 @@ import { sanitizeSvg } from "./svg.js";
 
 const PROJECT_ID = process.env.ANTHROPIC_VERTEX_PROJECT_ID;
 const REGION = process.env.CLOUD_ML_REGION || "global";
-const MODEL =
+const VERTEX_MODEL =
   process.env.ANTHROPIC_VERTEX_MODEL ||
   process.env.ANTHROPIC_DEFAULT_OPUS_MODEL ||
   "claude-opus-4-8";
 const DEFAULT_MAX_TOKENS = Number(process.env.VERTEX_MAX_TOKENS) || 16000;
 
-let _client = null;
-function client() {
-  // Lazily construct so the server can boot (and serve the UI) even if Vertex
-  // isn't configured yet. The SDK resolves ADC automatically.
-  if (!_client) {
-    _client = new AnthropicVertex({ projectId: PROJECT_ID, region: REGION });
-  }
-  return _client;
+let _vertex = null;
+function vertex() {
+  if (!_vertex) _vertex = new AnthropicVertex({ projectId: PROJECT_ID, region: REGION });
+  return _vertex;
 }
 
+// The server has a usable DEFAULT backend when a Vertex project is configured.
 export function hasCredentials() {
-  // We can't synchronously verify ADC, but a project id is the required config.
-  // Missing ADC surfaces as a clear error on the first call.
   return Boolean(PROJECT_ID);
 }
 
-async function completeText({ system, user, maxTokens = DEFAULT_MAX_TOKENS }) {
+function openaiClient(llm) {
+  return new OpenAI({
+    apiKey: llm.apiKey || "not-needed",
+    baseURL: llm.endpoint,
+    // Custom gateways can be slow; give them room.
+    timeout: 120000,
+    maxRetries: 1,
+  });
+}
+
+// List the models a custom OpenAI-compatible endpoint offers (ids only).
+export async function listModels(llm) {
+  if (!llm || !llm.endpoint) throw new Error("An endpoint is required to list models.");
+  const client = openaiClient(llm);
+  const res = await client.models.list();
+  const data = res?.data || res?.body?.data || [];
+  const ids = data.map((m) => m.id).filter(Boolean);
+  ids.sort((a, b) => a.localeCompare(b));
+  return ids;
+}
+
+// ---- Core completion (provider-aware) --------------------------------------
+
+async function complete({ system, user, content, maxTokens = DEFAULT_MAX_TOKENS, llm }) {
+  if (llm && llm.endpoint && llm.model) {
+    return completeOpenAI({ system, user, content, maxTokens, llm });
+  }
+  return completeVertex({ system, user, content, maxTokens });
+}
+
+async function completeVertex({ system, user, content, maxTokens }) {
+  if (!PROJECT_ID) {
+    throw new Error("No default model configured (set ANTHROPIC_VERTEX_PROJECT_ID) and no custom endpoint supplied.");
+  }
+  const userContent = content != null ? content : user;
   let response;
   try {
-    // Stream and collect the final message. Streaming is required for large
-    // max_tokens (the SDK rejects non-streaming requests that could exceed the
-    // 10-minute timeout), and it's harmless for small ones.
-    const stream = client().messages.stream({
-      model: MODEL,
+    const stream = vertex().messages.stream({
+      model: VERTEX_MODEL,
       max_tokens: maxTokens,
       thinking: { type: "adaptive" },
       system,
-      messages: [{ role: "user", content: user }],
+      messages: [{ role: "user", content: userContent }],
     });
     response = await stream.finalMessage();
   } catch (err) {
-    // Make ADC / permission failures legible instead of a raw stack.
     const msg = `${err?.message || err}`;
     if (/credential|ADC|authenticat|permission|PERMISSION_DENIED|could not load the default/i.test(msg)) {
       throw new Error(
-        "Vertex auth failed — ensure Google ADC is set up (gcloud auth application-default login) and the service account can call Vertex. Details: " +
-          msg,
+        "Vertex auth failed — ensure Google ADC is set up (gcloud auth application-default login) and the service account can call Vertex. Details: " + msg,
       );
     }
     throw err;
   }
-
   if (response.stop_reason === "refusal") {
     const cat = response.stop_details?.category || "unspecified";
     throw new Error(`The model declined this request (category: ${cat}).`);
-  }
-
-  let text = "";
-  for (const block of response.content) {
-    if (block.type === "text") text += block.text;
-  }
-  text = text.trim();
-  if (!text) throw new Error("The model returned an empty response.");
-  return text;
-}
-
-// Like completeText, but the user turn carries mixed content (images + text).
-async function completeVision({ system, content, maxTokens = DEFAULT_MAX_TOKENS }) {
-  let response;
-  try {
-    const stream = client().messages.stream({
-      model: MODEL,
-      max_tokens: maxTokens,
-      thinking: { type: "adaptive" },
-      system,
-      messages: [{ role: "user", content }],
-    });
-    response = await stream.finalMessage();
-  } catch (err) {
-    const msg = `${err?.message || err}`;
-    if (/credential|ADC|authenticat|permission|PERMISSION_DENIED|could not load the default/i.test(msg)) {
-      throw new Error("Vertex auth failed — ensure Google ADC is set up. Details: " + msg);
-    }
-    throw err;
-  }
-  if (response.stop_reason === "refusal") {
-    throw new Error("The model declined this request.");
   }
   let text = "";
   for (const block of response.content) if (block.type === "text") text += block.text;
@@ -121,19 +106,61 @@ async function completeVision({ system, content, maxTokens = DEFAULT_MAX_TOKENS 
   return text;
 }
 
-// Extract the first JSON value (object or array) from a text blob, tolerating
-// stray prose or accidental code fences.
+async function completeOpenAI({ system, user, content, maxTokens, llm }) {
+  const client = openaiClient(llm);
+  let userMsg;
+  if (Array.isArray(content)) {
+    // Convert Anthropic-style vision blocks to OpenAI chat content parts.
+    userMsg = content.map((block) => {
+      if (block.type === "text") return { type: "text", text: block.text };
+      if (block.type === "image" && block.source?.type === "base64") {
+        return {
+          type: "image_url",
+          image_url: { url: `data:${block.source.media_type};base64,${block.source.data}` },
+        };
+      }
+      return { type: "text", text: "" };
+    });
+  } else {
+    userMsg = content != null ? content : user;
+  }
+  let response;
+  try {
+    response = await client.chat.completions.create({
+      model: llm.model,
+      max_tokens: maxTokens,
+      messages: [
+        { role: "system", content: system },
+        { role: "user", content: userMsg },
+      ],
+    });
+  } catch (err) {
+    throw new Error(`Custom model request failed: ${err?.message || err}`);
+  }
+  const choice = response.choices?.[0];
+  if (!choice) throw new Error("The custom model returned no choices.");
+  if (choice.message?.refusal) {
+    throw new Error(`The model declined this request: ${choice.message.refusal}`);
+  }
+  if (choice.finish_reason === "content_filter") {
+    throw new Error("The request was blocked by the provider's content filter.");
+  }
+  const text = (choice.message?.content || "").trim();
+  if (!text) throw new Error("The custom model returned an empty response.");
+  return text;
+}
+
+// ---- JSON / vision helpers --------------------------------------------------
+
 function extractJson(text) {
   let t = text.trim();
   const fence = t.match(/```(?:json)?\s*([\s\S]*?)```/i);
   if (fence) t = fence[1].trim();
-
   try {
     return JSON.parse(t);
   } catch {
-    /* fall through to bracket scan */
+    /* fall through */
   }
-
   const start = t.search(/[[{]/);
   if (start === -1) throw new Error("No JSON found in model response.");
   const open = t[start];
@@ -159,15 +186,23 @@ function extractJson(text) {
   throw new Error("Could not parse JSON from model response.");
 }
 
-async function completeJson(prompt, maxTokens) {
-  const text = await completeText({ ...prompt, maxTokens });
+async function completeJson(prompt, { maxTokens, llm } = {}) {
+  const text = await complete({ ...prompt, maxTokens, llm });
   return extractJson(text);
 }
 
-// ---- Public API -------------------------------------------------------------
+function parseCritiqueAndSvg(text) {
+  const critMatch = text.match(/<critique>([\s\S]*?)<\/critique>/i);
+  const critique = critMatch ? critMatch[1].trim() : "";
+  const svg = sanitizeSvg(text);
+  if (!svg) throw new Error("The reviewer did not return usable SVG.");
+  return { critique, svg };
+}
 
-export async function generateAnalogies(subject, count = 4) {
-  const data = await completeJson(analogiesPrompt(subject, count));
+// ---- Public API (each accepts an optional `llm` provider override) ----------
+
+export async function generateAnalogies(subject, count = 4, llm) {
+  const data = await completeJson(analogiesPrompt(subject, count), { llm });
   const candidates = Array.isArray(data) ? data : data.candidates || [];
   return candidates.map((c, i) => ({
     id: `cand-${Date.now()}-${i}`,
@@ -178,10 +213,8 @@ export async function generateAnalogies(subject, count = 4) {
   }));
 }
 
-export async function refineAnalogy(subject, candidate, instruction) {
-  const c = await completeJson(
-    refineAnalogyPrompt(subject, candidate, instruction),
-  );
+export async function refineAnalogy(subject, candidate, instruction, llm) {
+  const c = await completeJson(refineAnalogyPrompt(subject, candidate, instruction), { llm });
   return {
     id: candidate.id || `cand-${Date.now()}`,
     title: c.title || candidate.title,
@@ -191,8 +224,8 @@ export async function refineAnalogy(subject, candidate, instruction) {
   };
 }
 
-export async function generateStoryboard(subject, chosen) {
-  const data = await completeJson(storyboardPrompt(subject, chosen), 32000);
+export async function generateStoryboard(subject, chosen, llm) {
+  const data = await completeJson(storyboardPrompt(subject, chosen), { maxTokens: 32000, llm });
   const chapters = (data.chapters || []).map((ch, i) => ({
     id: ch.id || `ch-${i}`,
     label: ch.label || `Chapter ${i + 1}`,
@@ -219,18 +252,11 @@ export async function generateStoryboard(subject, chosen) {
   const cast = (data.cast || [])
     .filter((c) => c && c.name)
     .map((c) => ({ name: c.name, role: c.role || "", visual: c.visual || "" }));
-  return {
-    title: data.title || "",
-    subtitle: data.subtitle || "",
-    cast,
-    chapters,
-    beats,
-    glossary,
-  };
+  return { title: data.title || "", subtitle: data.subtitle || "", cast, chapters, beats, glossary };
 }
 
-export async function factCheckBeat(subject, chosen, beat, chapter) {
-  const data = await completeJson(factCheckPrompt(subject, chosen, beat, chapter));
+export async function factCheckBeat(subject, chosen, beat, chapter, llm) {
+  const data = await completeJson(factCheckPrompt(subject, chosen, beat, chapter), { llm });
   const verdict = ["ok", "minor", "wrong"].includes(data.verdict) ? data.verdict : "minor";
   let fix = null;
   if (data.fix && typeof data.fix === "object") {
@@ -243,10 +269,8 @@ export async function factCheckBeat(subject, chosen, beat, chapter) {
   return { verdict, note: data.note || "", fix };
 }
 
-export async function reviseBeatCopy(subject, chosen, beat, instruction) {
-  const c = await completeJson(
-    reviseCopyPrompt(subject, chosen, beat, instruction),
-  );
+export async function reviseBeatCopy(subject, chosen, beat, instruction, llm) {
+  const c = await completeJson(reviseCopyPrompt(subject, chosen, beat, instruction), { llm });
   return {
     title: c.title ?? beat.title,
     captionOne: c.captionOne ?? beat.captionOne,
@@ -256,52 +280,27 @@ export async function reviseBeatCopy(subject, chosen, beat, instruction) {
   };
 }
 
-export async function generateBeatArt(subject, chosen, beat, palette, cast) {
-  const text = await completeText({
-    ...beatArtPrompt(subject, chosen, beat, palette, cast),
-    maxTokens: 16000,
-  });
+export async function generateBeatArt(subject, chosen, beat, palette, cast, llm) {
+  const text = await complete({ ...beatArtPrompt(subject, chosen, beat, palette, cast), maxTokens: 16000, llm });
   const svg = sanitizeSvg(text);
   if (!svg) throw new Error("The model did not return usable SVG.");
   return svg;
 }
 
-function parseCritiqueAndSvg(text) {
-  const critMatch = text.match(/<critique>([\s\S]*?)<\/critique>/i);
-  const critique = critMatch ? critMatch[1].trim() : "";
-  const svg = sanitizeSvg(text);
-  if (!svg) throw new Error("The reviewer did not return usable SVG.");
-  return { critique, svg };
-}
-
-// Vision path: show rendered animation frames to the model, optionally with the
-// author's feedback, and get a critique + improved SVG.
-// `frames` is [{ t, media_type, data(base64) }] from src/frames.js.
-export async function refineArtFromFrames(subject, chosen, beat, frames, feedback, cast) {
+export async function refineArtFromFrames(subject, chosen, beat, frames, feedback, cast, llm) {
   const times = frames.map((f) => f.t);
   const content = [
     ...frames.map((f) => ({
       type: "image",
       source: { type: "base64", media_type: f.media_type, data: f.data },
     })),
-    {
-      type: "text",
-      text: validateArtInstruction(subject, chosen, beat, beat.svg || "", times, feedback, cast),
-    },
+    { type: "text", text: validateArtInstruction(subject, chosen, beat, beat.svg || "", times, feedback, cast) },
   ];
-  const text = await completeVision({
-    system: SYSTEM_SVG_REVIEWER,
-    content,
-    maxTokens: 16000,
-  });
+  const text = await complete({ system: SYSTEM_SVG_REVIEWER, content, maxTokens: 16000, llm });
   return parseCritiqueAndSvg(text);
 }
 
-// Text-only path (no browser): apply the author's feedback to the SVG source.
-export async function refineArtFromText(subject, chosen, beat, feedback, cast) {
-  const text = await completeText({
-    ...refineArtTextPrompt(subject, chosen, beat, beat.svg || "", feedback, cast),
-    maxTokens: 16000,
-  });
+export async function refineArtFromText(subject, chosen, beat, feedback, cast, llm) {
+  const text = await complete({ ...refineArtTextPrompt(subject, chosen, beat, beat.svg || "", feedback, cast), maxTokens: 16000, llm });
   return parseCritiqueAndSvg(text);
 }

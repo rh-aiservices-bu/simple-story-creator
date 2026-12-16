@@ -66,6 +66,19 @@ body {
 .llm-status.off {
   color: #ff9f97;
 }
+.topbar-btn {
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  color: #fff;
+  padding: 6px 12px;
+  border-radius: 9px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.topbar-btn:hover {
+  background: rgba(255, 255, 255, 0.18);
+}
 
 /* ---- Global activity bar ---- */
 .activity {
@@ -627,6 +640,63 @@ body.batch-busy #view {
 .scene-modal-caps .c2 {
   margin: 5px 0 0;
   color: var(--muted);
+}
+
+/* ---- Generic modal (model settings, etc.) ---- */
+.modal {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: rgba(14, 30, 40, 0.62);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+.modal-box {
+  background: #fff;
+  border-radius: 14px;
+  width: min(1100px, 96vw);
+  max-height: 94vh;
+  overflow: auto;
+  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.35);
+}
+.modal-narrow {
+  width: min(520px, 96vw);
+}
+.modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--line);
+}
+.modal-head strong {
+  font-size: 16px;
+}
+.modal-body {
+  padding: 16px 18px 18px;
+}
+.radio-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 7px 0;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.model-custom {
+  margin: 6px 0 2px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #faf6ed;
+}
+.model-custom.dim {
+  opacity: 0.45;
+  pointer-events: none;
 }
 .beat .beat-actions {
   display: flex;

@@ -108,7 +108,9 @@
     candidates: [],
     drawing: new Set(),
     drawingLabel: {}, // per-beat current step label, keyed by beat id
-    caps: { visualCheck: false, feedback: false }, // animation capabilities
+    serverLlm: false, // server has a default (Vertex) model
+    browser: false, // server can render animation frames (headless browser)
+    llm: null, // custom provider override {endpoint, apiKey, model} — browser only
     feedback: {}, // transient per-beat feedback drafts, keyed by beat id
     factCheck: {}, // transient per-beat fact-check results, keyed by beat id
     batchRunning: false,
@@ -136,24 +138,70 @@
     }
   }
 
-  // ---- LLM availability -----------------------------------------------------
-  async function refreshLlmStatus() {
-    try {
-      const { llm } = await api("/api/health");
-      const el = $("#llm-status");
-      el.className = "llm-status " + (llm ? "ok" : "off");
-      el.textContent = llm ? "LLM ready" : "No API key";
-    } catch {
-      /* ignore */
+  // ---- LLM provider / availability ------------------------------------------
+  function llmReady() {
+    return !!state.llm || state.serverLlm;
+  }
+  function canFeedback() {
+    return llmReady();
+  }
+  function canVisualCheck() {
+    return state.browser && llmReady();
+  }
+  // Attach the custom provider to an LLM request body when one is configured.
+  function withLlm(body) {
+    return state.llm ? { ...body, llm: state.llm } : body;
+  }
+
+  function updateLlmStatus() {
+    const el = $("#llm-status");
+    if (!el) return;
+    if (state.llm) {
+      el.className = "llm-status ok";
+      el.textContent = "Model: " + state.llm.model;
+      el.title = "Custom endpoint (" + state.llm.endpoint + ")";
+    } else if (state.serverLlm) {
+      el.className = "llm-status ok";
+      el.textContent = "LLM ready";
+      el.title = "Default server model";
+    } else {
+      el.className = "llm-status off";
+      el.textContent = "No model";
+      el.title = "Configure a model via the Model menu";
     }
   }
 
   async function refreshCaps() {
     try {
       const caps = await api("/api/llm/animation-capabilities");
-      state.caps = { visualCheck: !!caps.visualCheck, feedback: !!caps.feedback };
+      state.browser = !!caps.browser;
+      state.serverLlm = !!caps.serverLlm;
     } catch {
-      state.caps = { visualCheck: false, feedback: false };
+      state.browser = false;
+      state.serverLlm = false;
+    }
+    updateLlmStatus();
+  }
+
+  // Custom provider lives in the browser tab only (sessionStorage), never on the
+  // server or in saved projects.
+  function loadLlmOverride() {
+    try {
+      const s = sessionStorage.getItem("ssc.llm");
+      if (s) {
+        const o = JSON.parse(s);
+        if (o && o.endpoint && o.model) state.llm = o;
+      }
+    } catch {
+      /* ignore */
+    }
+  }
+  function saveLlmOverride() {
+    try {
+      if (state.llm) sessionStorage.setItem("ssc.llm", JSON.stringify(state.llm));
+      else sessionStorage.removeItem("ssc.llm");
+    } catch {
+      /* ignore */
     }
   }
 
@@ -407,7 +455,7 @@
     try {
       const { candidates } = await api("/api/llm/analogies", {
         method: "POST",
-        body: { subject: p.subject, count: 4 },
+        body: withLlm({ subject: p.subject, count: 4 }),
       });
       state.candidates = candidates;
       p.narrative.candidates = candidates;
@@ -498,7 +546,7 @@
     try {
       const { candidate } = await api("/api/llm/refine-analogy", {
         method: "POST",
-        body: { subject: state.project.subject, candidate: c, instruction },
+        body: withLlm({ subject: state.project.subject, candidate: c, instruction }),
       });
       const idx = state.candidates.findIndex((x) => x.id === c.id);
       candidate.id = c.id;
@@ -603,7 +651,7 @@
           { class: "btn btn-accent", onclick: () => drawAllScenes() },
           remaining ? `✦ Draw all scenes (${remaining} to draw)` : "✦ Redraw all scenes",
         ),
-        state.caps.feedback &&
+        canFeedback() &&
           h("button", { class: "btn", onclick: () => factCheckAll() }, "✓ Fact-check all"),
         h(
           "span",
@@ -731,10 +779,10 @@
         { class: "beat-actions" },
         h("button", { class: "btn btn-sm btn-accent", onclick: (e) => regenArt(b, e.target, thumb) }, b.svg ? "↻ Art" : "✎ Draw art"),
         b.svg && h("button", { class: "btn btn-sm", onclick: () => openScenePreview(b) }, "⤢ Expand"),
-        b.svg && state.caps.visualCheck &&
+        b.svg && canVisualCheck() &&
           h("button", { class: "btn btn-sm", onclick: (e) => recheckArt(b, e.target, thumb) }, "✓ Re-check"),
         h("button", { class: "btn btn-sm", onclick: (e) => regenCopy(b, e.target) }, "↻ Text"),
-        state.caps.feedback &&
+        canFeedback() &&
           h("button", { class: "btn btn-sm", onclick: (e) => factCheckBeat(b, e.target) }, "✓ Fact-check"),
         h("button", { class: "btn btn-sm", onclick: () => moveBeat(idx, -1) }, "↑"),
         h("button", { class: "btn btn-sm", onclick: () => moveBeat(idx, 1) }, "↓"),
@@ -783,7 +831,7 @@
     }
 
     // Feedback area: suggest changes to this scene's animation and re-render.
-    if (b.svg && state.caps.feedback) {
+    if (b.svg && canFeedback()) {
       const ta = h("textarea", {
         class: "feedback-input",
         placeholder:
@@ -938,7 +986,7 @@
     try {
       const { storyboard } = await api("/api/llm/storyboard", {
         method: "POST",
-        body: { subject: p.subject, chosen: p.narrative.chosen },
+        body: withLlm({ subject: p.subject, chosen: p.narrative.chosen }),
       });
       p.storyboard.title = storyboard.title || p.storyboard.title;
       p.storyboard.subtitle = storyboard.subtitle || p.storyboard.subtitle;
@@ -960,30 +1008,30 @@
   function apiRefine(b, feedback) {
     return api("/api/llm/refine-art", {
       method: "POST",
-      body: {
+      body: withLlm({
         subject: state.project.subject,
         chosen: state.project.narrative.chosen,
         beat: b,
         feedback: feedback || "",
         cast: state.project.storyboard.cast || [],
-      },
+      }),
     });
   }
 
   async function regenArt(b, btn, thumb) {
-    const twoStep = state.caps.visualCheck;
+    const twoStep = canVisualCheck();
     busy(btn, true, "Drawing…");
     if (thumb) thumb.innerHTML = '<div class="ph"><span class="thumb-spin"></span></div>';
     beatBusy(b, twoStep ? "Drawing the scene… (step 1 of 2)" : "Drawing the scene…");
     try {
       const { svg } = await api("/api/llm/beat-art", {
         method: "POST",
-        body: {
+        body: withLlm({
           subject: state.project.subject,
           chosen: state.project.narrative.chosen,
           beat: b,
           cast: state.project.storyboard.cast || [],
-        },
+        }),
       });
       b.svg = svg;
       if (thumb) thumb.innerHTML = svg;
@@ -1101,6 +1149,99 @@
     document.body.appendChild(modal);
   }
 
+  // ---- Model settings (choose default vs custom endpoint) -------------------
+  function openModelSettings() {
+    const cur = state.llm;
+    const endpoint = h("input", { type: "text", placeholder: "https://my-gateway.example.com/v1", value: cur?.endpoint || "" });
+    const apiKey = h("input", { type: "password", placeholder: "API key (optional for keyless gateways)", value: cur?.apiKey || "" });
+    const modelSel = h("select", {}, h("option", { value: "" }, "— connect to list models —"));
+    if (cur?.model) {
+      const o = h("option", { value: cur.model }, cur.model);
+      o.selected = true;
+      modelSel.appendChild(o);
+    }
+
+    const radioDefault = h("input", { type: "radio", name: "ssc-prov" });
+    const radioCustom = h("input", { type: "radio", name: "ssc-prov" });
+
+    async function connect(e) {
+      const ep = endpoint.value.trim();
+      if (!ep) return toast("Enter an endpoint URL first", true);
+      busy(e.target, true, "Connecting…");
+      try {
+        const { models } = await api("/api/llm/models", {
+          method: "POST",
+          body: { endpoint: ep, apiKey: apiKey.value.trim() },
+        });
+        modelSel.innerHTML = "";
+        modelSel.appendChild(h("option", { value: "" }, "— pick a model —"));
+        models.forEach((m) => modelSel.appendChild(h("option", { value: m }, m)));
+        if (cur?.model && models.includes(cur.model)) modelSel.value = cur.model;
+        toast(`Found ${models.length} model${models.length === 1 ? "" : "s"}`);
+      } catch (err) {
+        toast(err.message, true);
+      } finally {
+        busy(e.target, false, "Connect & list models");
+      }
+    }
+
+    const customBox = h(
+      "div",
+      { class: "model-custom" },
+      h("label", { class: "field" }, h("span", {}, "Endpoint URL"), endpoint),
+      h("label", { class: "field" }, h("span", {}, "API key"), apiKey),
+      h("div", { class: "row" }, h("button", { class: "btn btn-sm", onclick: connect }, "Connect & list models")),
+      h("label", { class: "field" }, h("span", {}, "Model"), modelSel),
+    );
+
+    function setMode(custom) {
+      radioCustom.checked = custom;
+      radioDefault.checked = !custom;
+      customBox.classList.toggle("dim", !custom);
+    }
+    radioDefault.addEventListener("change", () => setMode(false));
+    radioCustom.addEventListener("change", () => setMode(true));
+
+    function save() {
+      if (radioCustom.checked) {
+        const ep = endpoint.value.trim();
+        const md = modelSel.value;
+        if (!ep) return toast("Enter an endpoint URL", true);
+        if (!md) return toast("Connect and pick a model", true);
+        state.llm = { endpoint: ep, apiKey: apiKey.value.trim(), model: md };
+      } else {
+        if (!state.serverLlm) return toast("No server default is configured — set up a custom endpoint", true);
+        state.llm = null;
+      }
+      saveLlmOverride();
+      updateLlmStatus();
+      close();
+      toast("Model settings saved");
+      if (state.project) renderEditor(); // refresh gated buttons
+    }
+
+    const box = h(
+      "div",
+      { class: "modal-box modal-narrow" },
+      h("div", { class: "modal-head" }, h("strong", {}, "Model"), h("button", { class: "btn btn-sm", onclick: () => close() }, "✕")),
+      h(
+        "div",
+        { class: "modal-body" },
+        h("p", { class: "muted", style: "font-size:13px;margin-top:0" }, "Choose which model generates your stories. Custom credentials stay in this browser tab only — never saved to the server or your project."),
+        h("label", { class: "radio-row" }, radioDefault, h("span", {}, state.serverLlm ? "Server default (Claude on Vertex)" : "Server default (not configured)")),
+        h("label", { class: "radio-row" }, radioCustom, h("span", {}, "Custom OpenAI-compatible endpoint")),
+        customBox,
+        h("div", { class: "row", style: "margin-top:16px;justify-content:flex-end" }, h("button", { class: "btn", onclick: () => close() }, "Cancel"), h("button", { class: "btn btn-primary", onclick: save }, "Save")),
+      ),
+    );
+    const modal = h("div", { class: "modal", onclick: (e) => { if (e.target === modal) close(); } }, box);
+    function onKey(e) { if (e.key === "Escape") close(); }
+    function close() { document.removeEventListener("keydown", onKey); modal.remove(); }
+    document.addEventListener("keydown", onKey);
+    document.body.appendChild(modal);
+    setMode(!!cur);
+  }
+
   function cancelBatch() {
     state.batchCancel = true;
     setActivity("Finishing the current scene, then stopping…");
@@ -1123,7 +1264,7 @@
       if (!confirm(`All ${sb.beats.length} scenes already have art. Redraw every one?`)) return;
       todo = sb.beats.slice();
     }
-    const twoStep = state.caps.visualCheck;
+    const twoStep = canVisualCheck();
     const total = todo.length;
 
     state.batchRunning = true;
@@ -1157,12 +1298,12 @@
         try {
           const { svg } = await api("/api/llm/beat-art", {
             method: "POST",
-            body: {
+            body: withLlm({
               subject: state.project.subject,
               chosen: state.project.narrative.chosen,
               beat: b,
               cast: sb.cast || [],
-            },
+            }),
           });
           b.svg = svg;
           const t1 = thumbFor(b.id);
@@ -1218,12 +1359,12 @@
       (state.project.storyboard.chapters || []).find((c) => c.id === b.chapterId) || {};
     return api("/api/llm/fact-check", {
       method: "POST",
-      body: {
+      body: withLlm({
         subject: state.project.subject,
         chosen: state.project.narrative.chosen,
         beat: b,
         chapter,
-      },
+      }),
     });
   }
 
@@ -1319,7 +1460,7 @@
     try {
       const { beat } = await api("/api/llm/revise-copy", {
         method: "POST",
-        body: { subject: state.project.subject, chosen: state.project.narrative.chosen, beat: b, instruction },
+        body: withLlm({ subject: state.project.subject, chosen: state.project.narrative.chosen, beat: b, instruction }),
       });
       Object.assign(b, beat);
       scheduleSave();
@@ -1473,7 +1614,9 @@
       if (state._buildFrame) fitBuildFrame(state._buildFrame);
     }, 150);
   });
-  refreshLlmStatus();
+  $("#model-btn").addEventListener("click", openModelSettings);
+  loadLlmOverride();
+  updateLlmStatus();
   refreshCaps();
   renderHome();
 })();
