@@ -130,6 +130,8 @@ Produce:
 - "beats": 6-14 beats total, in viewing order. Each beat is one scene. Each: {"id": short kebab-case slug, "chapterId": the id of the chapter it belongs to, "title": a short scene title, "captionOne": the first narration line (one short, lively sentence in the analogy's world — a little wit is welcome), "captionTwo": a second narration line (one short sentence, may connect analogy to reality), "takeaway": the single idea to remember from this beat (punchy, memorable), "artNote": a vivid visual description of the scene that NAMES which cast characters appear and what they're doing/feeling (expressions, funny details, props, a sidekick reacting)}
 - "glossary": 6-15 {"term","def"} entries defining the real technical terms in plain language, each tying back to the analogy where helpful.
 
+SIMPLICITY: one idea per scene. Prefer fewer, clearer beats over many. Captions are one short sentence; takeaways are punchy. The FIRST scene especially must be dead simple — it should pass the "whiteboard test" (a viewer could redraw/retell it from memory). Don't pad with scenes that don't add a new idea.
+
 Keep every caption and takeaway technically honest even while being fun. Every chapter must have at least one beat. Beats must be ordered so chapters are contiguous.
 
 ${JSON_RULES}
@@ -192,6 +194,40 @@ Shape:
   };
 }
 
+// ---- Phase 2: simplicity check ---------------------------------------------
+
+export const SYSTEM_SIMPLICITY = `You are a ruthless editor for clarity. You judge whether a single explainer scene is simple enough to grasp instantly — it should pass the "whiteboard test": a viewer could glance at it and redraw or retell it from memory. You prefer one clear idea, few elements, and short plain words, and you flag clutter and over-explanation. You are not checking accuracy, only simplicity.`;
+
+export function simplicityCheckPrompt(subject, beat) {
+  return {
+    system: SYSTEM_SIMPLICITY,
+    user: `Subject: ${subject.topic || "(general)"}
+
+One scene:
+- Title: ${beat.title}
+- Caption 1: ${beat.captionOne || "(none)"}
+- Caption 2: ${beat.captionTwo || "(none)"}
+- Takeaway: ${beat.takeaway || "(none)"}
+- What the art shows: ${beat.artNote || "(none)"}
+
+Judge SIMPLICITY only (not accuracy):
+- Is it ONE clear idea? Would it pass the whiteboard test?
+- Are the captions short and jargon-light, or is the scene trying to say too much?
+- Does the art sound cluttered (too many elements / labels)?
+
+Return:
+- "verdict": "ok" (clear and minimal) or "busy" (too much going on / could be much simpler)
+- "note": one sentence — what makes it busy, or confirming it's clear
+- "fix": null, OR an object with only the fields to change among {"captionOne","captionTwo","takeaway"}, rewritten shorter and clearer
+- "artAdvice": "" OR a short instruction to simplify the drawing (e.g. "drop the background props; show only the robot and the one door")
+
+${JSON_RULES}
+
+Shape:
+{"verdict":"ok|busy","note":"...","fix":null|{"captionOne":"...","takeaway":"..."},"artAdvice":"..."}`,
+  };
+}
+
 // ---- Phase 2/3: SVG scene art ----------------------------------------------
 
 export const SYSTEM_SVG_ARTIST = `You are a character illustrator who draws clean, flat, modern, ANIMATED vector scenes as SVG for a charming narrated explainer — friendly cartoon style with cute, expressive characters that fit the story's world (they might be animals, plants, vehicles, food, sea creatures, robots — whatever the analogy calls for), big expressive eyes, rounded shapes, and gentle humour. You output a single self-contained <svg> element and nothing else.`;
@@ -227,6 +263,7 @@ Character & tone:
 Requirements:
 - Output a SINGLE <svg> element with viewBox="0 0 1280 720" (omit width/height, or set them to 1280/720).
 - Flat, friendly, illustrative style. Use ${pal}. Keep the centre of interest in the middle so it also reads as a storyboard thumbnail.
+- SIMPLICITY (important) — the scene must pass the "whiteboard test": someone could glance at it and redraw/retell it from memory. Show ONE clear idea with only a few distinct elements (aim for 6 or fewer key shapes/characters). No cluttered backgrounds, no crowd of tiny props or labels. When in doubt, leave it out.
 - Do NOT render the narration/captions or the scene title as large text in the artwork — the player shows those separately. Only use short in-scene labels (a sign, a badge, a document heading) where they genuinely aid understanding.
 - ANIMATE the scene with SMIL so it feels alive and helps tell this beat's story:
   - Use <animate>, <animateTransform type="translate|scale|rotate"> and/or <animateMotion> (with <mpath xlink:href="#somePathId"/> to move along a path).

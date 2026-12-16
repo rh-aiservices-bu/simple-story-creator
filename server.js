@@ -174,6 +174,12 @@ app.post("/api/llm/fact-check", h(async (req, res) => {
   res.json(await llm.factCheckBeat(subject || {}, chosen || {}, beat || {}, chapter || {}, llmFromReq(req)));
 }));
 
+app.post("/api/llm/simplicity-check", h(async (req, res) => {
+  if (!requireLlm(req, res)) return;
+  const { subject, beat } = req.body || {};
+  res.json(await llm.simplicityCheckBeat(subject || {}, beat || {}, llmFromReq(req)));
+}));
+
 app.post("/api/llm/beat-art", h(async (req, res) => {
   if (!requireLlm(req, res)) return;
   const { subject, chosen, beat, palette, cast } = req.body || {};

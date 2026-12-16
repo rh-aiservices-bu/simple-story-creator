@@ -20,6 +20,7 @@ import {
   validateArtInstruction,
   refineArtTextPrompt,
   factCheckPrompt,
+  simplicityCheckPrompt,
 } from "./prompts.js";
 import { sanitizeSvg } from "./svg.js";
 
@@ -276,6 +277,20 @@ export async function factCheckBeat(subject, chosen, beat, chapter, llm) {
     if (!Object.keys(fix).length) fix = null;
   }
   return { verdict, note: data.note || "", fix };
+}
+
+export async function simplicityCheckBeat(subject, beat, llm) {
+  const data = await completeJson(simplicityCheckPrompt(subject, beat), { llm });
+  const verdict = data.verdict === "busy" ? "busy" : "ok";
+  let fix = null;
+  if (data.fix && typeof data.fix === "object") {
+    fix = {};
+    for (const k of ["captionOne", "captionTwo", "takeaway"]) {
+      if (typeof data.fix[k] === "string" && data.fix[k].trim()) fix[k] = data.fix[k];
+    }
+    if (!Object.keys(fix).length) fix = null;
+  }
+  return { verdict, note: data.note || "", fix, artAdvice: typeof data.artAdvice === "string" ? data.artAdvice.trim() : "" };
 }
 
 export async function reviseBeatCopy(subject, chosen, beat, instruction, llm) {

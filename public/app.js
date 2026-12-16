@@ -113,6 +113,7 @@
     llm: null, // custom provider override {endpoint, apiKey, model} — browser only
     feedback: {}, // transient per-beat feedback drafts, keyed by beat id
     factCheck: {}, // transient per-beat fact-check results, keyed by beat id
+    simplicity: {}, // transient per-beat simplicity results, keyed by beat id
     batchRunning: false,
     batchCancel: false,
   };
@@ -727,6 +728,8 @@
         ),
         canFeedback() &&
           h("button", { class: "btn", onclick: () => factCheckAll() }, "✓ Fact-check all"),
+        canFeedback() &&
+          h("button", { class: "btn", onclick: () => simplicityCheckAll() }, "◇ Simplicity all"),
         h(
           "span",
           { class: "muted", style: "font-size:13px" },
@@ -843,9 +846,9 @@
       "div",
       { class: "caption-row" },
       inlineInput("Scene title", b.title, (v) => { b.title = v; }),
-      inlineInput("Caption line 1", b.captionOne, (v) => { b.captionOne = v; delete state.factCheck[b.id]; }),
-      inlineInput("Caption line 2", b.captionTwo, (v) => { b.captionTwo = v; delete state.factCheck[b.id]; }),
-      inlineInput("Takeaway", b.takeaway, (v) => { b.takeaway = v; delete state.factCheck[b.id]; }),
+      inlineInput("Caption line 1", b.captionOne, (v) => { b.captionOne = v; delete state.factCheck[b.id]; delete state.simplicity[b.id]; }),
+      inlineInput("Caption line 2", b.captionTwo, (v) => { b.captionTwo = v; delete state.factCheck[b.id]; delete state.simplicity[b.id]; }),
+      inlineInput("Takeaway", b.takeaway, (v) => { b.takeaway = v; delete state.factCheck[b.id]; delete state.simplicity[b.id]; }),
       inlineInput("Art note (what the scene shows)", b.artNote, (v) => { b.artNote = v; }, true),
       h("div", { class: "row", style: "font-size:13px" }, h("span", { class: "muted" }, "Chapter:"), chapterSel),
       h(
@@ -858,6 +861,8 @@
         h("button", { class: "btn btn-sm", onclick: (e) => regenCopy(b, e.target) }, "↻ Text"),
         canFeedback() &&
           h("button", { class: "btn btn-sm", onclick: (e) => factCheckBeat(b, e.target) }, "✓ Fact-check"),
+        canFeedback() &&
+          h("button", { class: "btn btn-sm", onclick: (e) => simplicityCheckBeat(b, e.target) }, "◇ Simplicity"),
         h("button", { class: "btn btn-sm", onclick: () => moveBeat(idx, -1) }, "↑"),
         h("button", { class: "btn btn-sm", onclick: () => moveBeat(idx, 1) }, "↓"),
         h("button", { class: "btn btn-sm btn-danger", onclick: () => deleteBeat(b) }, "Delete"),
@@ -901,6 +906,23 @@
           ),
         );
       }
+      fields.appendChild(row);
+    }
+
+    const sc = state.simplicity[b.id];
+    if (sc) {
+      const meta = { ok: ["fc-ok", "Clear"], busy: ["fc-minor", "Too busy"] }[sc.verdict] || ["fc-minor", "Checked"];
+      const row = h(
+        "div",
+        { class: "beat-factcheck " + meta[0] },
+        h("span", { class: "fc-chip" }, meta[1]),
+        sc.note ? h("span", { class: "fc-note" }, " " + sc.note) : null,
+      );
+      const actions = h("div", { class: "row", style: "margin-top:6px" });
+      if (sc.fix) actions.appendChild(h("button", { class: "btn btn-sm btn-accent", onclick: () => applySimplicityFix(b) }, "Apply simpler wording"));
+      if (sc.artAdvice && b.svg) actions.appendChild(h("button", { class: "btn btn-sm", onclick: (e) => simplifyArt(b, sc.artAdvice, e.target) }, "Simplify art"));
+      actions.appendChild(h("button", { class: "btn btn-sm", onclick: () => { delete state.simplicity[b.id]; renderEditor(); } }, "Dismiss"));
+      row.appendChild(actions);
       fields.appendChild(row);
     }
 
@@ -1524,6 +1546,102 @@
         : `Checked ${done} · ${flagged} flagged${failed ? `, ${failed} failed` : ""}`,
       flagged > 0,
     );
+  }
+
+  // ---- Simplicity check (whiteboard test) -----------------------------------
+  function apiSimplicity(b) {
+    return api("/api/llm/simplicity-check", {
+      method: "POST",
+      body: withLlm({ subject: state.project.subject, beat: b }),
+    });
+  }
+
+  async function simplicityCheckBeat(b, btn) {
+    busy(btn, true, "Checking…");
+    setActivity("Checking simplicity…");
+    try {
+      const r = await apiSimplicity(b);
+      state.simplicity[b.id] = r;
+      toast(r.verdict === "ok" ? "Nice and clear" : "This scene could be simpler", r.verdict === "busy");
+    } catch (err) {
+      toast(err.message, true);
+    } finally {
+      clearActivity();
+      busy(btn, false, "◇ Simplicity");
+      renderEditor();
+    }
+  }
+
+  function applySimplicityFix(b) {
+    const sc = state.simplicity[b.id];
+    if (!sc || !sc.fix) return;
+    Object.assign(b, sc.fix);
+    delete state.simplicity[b.id];
+    scheduleSave();
+    refreshPreview();
+    renderEditor();
+    toast("Applied simpler wording");
+  }
+
+  async function simplifyArt(b, advice, btn) {
+    if (!b.svg) return toast("Draw the art first", true);
+    busy(btn, true, "Simplifying…");
+    beatBusy(b, "Simplifying the art…");
+    try {
+      const r = await apiRefine(b, advice || "Simplify this scene: fewer elements, pass the whiteboard test.");
+      b.svg = r.svg;
+      b._lastCritique = r.critique || "Simplified the art.";
+      scheduleSave();
+      toast("Art simplified");
+    } catch (err) {
+      toast(err.message, true);
+    } finally {
+      beatClear(b);
+      busy(btn, false, "Simplify art");
+      renderEditor();
+    }
+  }
+
+  async function simplicityCheckAll() {
+    if (state.batchRunning) return;
+    const sb = state.project.storyboard;
+    const items = sb.beats.slice();
+    if (!items.length) return toast("No scenes to check", true);
+    state.batchRunning = true;
+    state.batchCancel = false;
+    document.body.classList.add("batch-busy");
+    renderEditor();
+    let done = 0, failed = 0, flagged = 0, next = 0;
+    const total = items.length;
+    const upd = () => setActivity(`Checking simplicity… ${done} of ${total} done` + (flagged ? ` · ${flagged} flagged` : ""), cancelBatch);
+    upd();
+    async function worker() {
+      while (!state.batchCancel) {
+        const i = next++;
+        if (i >= total) return;
+        const b = items[i];
+        try {
+          const r = await apiSimplicity(b);
+          state.simplicity[b.id] = r;
+          if (r.verdict !== "ok") flagged++;
+          done++;
+        } catch {
+          failed++;
+        } finally {
+          upd();
+        }
+      }
+    }
+    const ws = [];
+    for (let w = 0; w < Math.min(3, total); w++) ws.push(worker());
+    await Promise.all(ws);
+    const cancelled = state.batchCancel;
+    state.batchRunning = false;
+    state.batchCancel = false;
+    document.body.classList.remove("batch-busy");
+    clearActivity();
+    renderEditor();
+    toast(cancelled ? `Stopped — ${done} checked` : `Checked ${done} · ${flagged} could be simpler${failed ? `, ${failed} failed` : ""}`, flagged > 0);
   }
 
   async function regenCopy(b, btn) {
