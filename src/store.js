@@ -29,6 +29,7 @@ export function emptyProject(name = "Untitled story") {
     createdAt: now,
     updatedAt: now,
     phase: "narrative",
+    format: "story", // story | quick | diagram
     subject: { topic: "", coreMessage: "", audience: "", constraints: "" },
     narrative: { candidates: [], chosen: null, notes: "" },
     storyboard: {

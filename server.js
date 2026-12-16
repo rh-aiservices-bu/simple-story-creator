@@ -154,10 +154,16 @@ app.post("/api/llm/analyze-analogy", h(async (req, res) => {
   res.json(await llm.analyzeAnalogy(subject || {}, candidate || {}, llmFromReq(req)));
 }));
 
-app.post("/api/llm/storyboard", h(async (req, res) => {
+app.post("/api/llm/suggest-format", h(async (req, res) => {
   if (!requireLlm(req, res)) return;
   const { subject, chosen } = req.body || {};
-  res.json({ storyboard: await llm.generateStoryboard(subject || {}, chosen || {}, llmFromReq(req)) });
+  res.json(await llm.suggestFormat(subject || {}, chosen || {}, llmFromReq(req)));
+}));
+
+app.post("/api/llm/storyboard", h(async (req, res) => {
+  if (!requireLlm(req, res)) return;
+  const { subject, chosen, format } = req.body || {};
+  res.json({ storyboard: await llm.generateStoryboard(subject || {}, chosen || {}, format || "story", llmFromReq(req)) });
 }));
 
 app.post("/api/llm/revise-copy", h(async (req, res) => {

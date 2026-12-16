@@ -13,6 +13,7 @@ import {
   analogiesPrompt,
   refineAnalogyPrompt,
   analyzeAnalogyPrompt,
+  suggestFormatPrompt,
   storyboardPrompt,
   reviseCopyPrompt,
   beatArtPrompt,
@@ -234,8 +235,14 @@ export async function analyzeAnalogy(subject, candidate, llm) {
   };
 }
 
-export async function generateStoryboard(subject, chosen, llm) {
-  const data = await completeJson(storyboardPrompt(subject, chosen), { maxTokens: 32000, llm });
+export async function suggestFormat(subject, chosen, llm) {
+  const data = await completeJson(suggestFormatPrompt(subject, chosen), { llm });
+  const format = data.format === "quick" ? "quick" : "story";
+  return { format, reason: data.reason || "" };
+}
+
+export async function generateStoryboard(subject, chosen, format, llm) {
+  const data = await completeJson(storyboardPrompt(subject, chosen, format), { maxTokens: 32000, llm });
   const chapters = (data.chapters || []).map((ch, i) => ({
     id: ch.id || `ch-${i}`,
     label: ch.label || `Chapter ${i + 1}`,

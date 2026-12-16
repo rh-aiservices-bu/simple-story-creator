@@ -649,13 +649,54 @@
     notes.value = chosen.notes || "";
     card.appendChild(h("label", { class: "field", style: "margin-top:14px" }, h("span", {}, "The point & notes to preserve"), notes));
 
+    // Format selection — don't lock everyone into the full multi-chapter shape.
+    if (!state.project.format) state.project.format = "story";
+    card.appendChild(h("h3", { style: "margin:16px 0 4px" }, "Format"));
+    const fmtRow = h("div", { class: "format-row" });
+    const FORMATS = [
+      ["story", "Full story", "Narrated, multi-chapter, several scenes."],
+      ["quick", "Quick explainer", "Just the essentials — a few simple scenes."],
+    ];
+    FORMATS.forEach(([key, label, desc]) => {
+      const sel = state.project.format === key;
+      fmtRow.appendChild(
+        h("button", { class: "format-card" + (sel ? " sel" : ""), onclick: () => { state.project.format = key; scheduleSave(); renderEditor(); } },
+          h("div", { class: "fmt-label" }, label),
+          h("div", { class: "fmt-desc" }, desc)),
+      );
+    });
+    card.appendChild(fmtRow);
+    if (canFeedback())
+      card.appendChild(h("button", { class: "btn btn-sm", style: "margin-top:8px", onclick: (e) => suggestFormat(e.target) }, "✦ Suggest a format"));
+
     card.appendChild(
-      h("div", { class: "row", style: "margin-top:8px" },
+      h("div", { class: "row", style: "margin-top:16px" },
         h("button", { class: "btn btn-primary", onclick: (e) => generateStoryboard(e.target) }, "Generate storyboard →"),
         h("button", { class: "btn", onclick: () => goPhase("narrative") }, "← Back to narrative"),
       ),
     );
     root.appendChild(card);
+  }
+
+  async function suggestFormat(btn) {
+    busy(btn, true, "Thinking…");
+    setActivity("Suggesting a format…");
+    try {
+      const r = await api("/api/llm/suggest-format", {
+        method: "POST",
+        body: withLlm({ subject: state.project.subject, chosen: state.project.narrative.chosen }),
+      });
+      state.project.format = r.format === "quick" ? "quick" : "story";
+      scheduleSave();
+      const label = state.project.format === "quick" ? "Quick explainer" : "Full story";
+      toast(`Suggested: ${label}${r.reason ? " — " + r.reason : ""}`);
+    } catch (err) {
+      toast(err.message, true);
+    } finally {
+      clearActivity();
+      busy(btn, false, "✦ Suggest a format");
+      renderEditor();
+    }
   }
 
   async function analyzeAnalogy(btn) {
@@ -1082,7 +1123,7 @@
     try {
       const { storyboard } = await api("/api/llm/storyboard", {
         method: "POST",
-        body: withLlm({ subject: p.subject, chosen: p.narrative.chosen }),
+        body: withLlm({ subject: p.subject, chosen: p.narrative.chosen, format: p.format || "story" }),
       });
       p.storyboard.title = storyboard.title || p.storyboard.title;
       p.storyboard.subtitle = storyboard.subtitle || p.storyboard.subtitle;

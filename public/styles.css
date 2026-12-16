@@ -833,6 +833,38 @@ details[open] > .card-summary::before {
   font-size: 13px;
   padding: 6px 8px;
 }
+.format-row {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 4px;
+}
+.format-card {
+  flex: 1 1 200px;
+  text-align: left;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 10px 12px;
+  cursor: pointer;
+}
+.format-card:hover {
+  border-color: var(--accent);
+}
+.format-card.sel {
+  border-color: var(--accent-2);
+  box-shadow: inset 0 0 0 1px var(--accent-2);
+  background: #eafaf4;
+}
+.fmt-label {
+  font-weight: 700;
+  font-size: 14px;
+}
+.fmt-desc {
+  font-size: 12.5px;
+  color: var(--muted);
+  margin-top: 2px;
+}
 
 /* ---- Build ---- */
 .build-frame {

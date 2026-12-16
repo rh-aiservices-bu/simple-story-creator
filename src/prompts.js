@@ -103,10 +103,41 @@ Shape:
   };
 }
 
+// ---- Phase 1.5: suggest a format -------------------------------------------
+
+export const FORMAT_OPTIONS = {
+  story: "Full story — a narrated, multi-chapter story with several scenes (best for a rich topic with distinct stages).",
+  quick: "Quick explainer — just the essentials in a few scenes, dead simple (best for a single idea or a fast overview).",
+};
+
+export function suggestFormatPrompt(subject, chosen) {
+  return {
+    system: SYSTEM_STORY_DESIGNER,
+    user: `${subjectBlock(subject)}
+
+Chosen analogy: ${chosen?.title || "(none)"} — ${chosen?.pitch || ""}
+
+Recommend the best FORMAT for this explainer. Options:
+- "story": ${FORMAT_OPTIONS.story}
+- "quick": ${FORMAT_OPTIONS.quick}
+
+Favour the SIMPLEST format that does the subject justice — don't pick "story" just because you can. A narrow or single-idea subject should be "quick".
+
+${JSON_RULES}
+
+Shape:
+{"format":"story|quick","reason":"one short sentence"}`,
+  };
+}
+
 // ---- Phase 2: storyboard ----------------------------------------------------
 
-export function storyboardPrompt(subject, chosen) {
+export function storyboardPrompt(subject, chosen, format = "story") {
   const notes = chosen && chosen.notes ? String(chosen.notes).trim() : "";
+  const scope =
+    format === "quick"
+      ? `FORMAT: QUICK EXPLAINER. Keep it SHORT — 1-2 chapters and 3-5 beats TOTAL. Only the essential ideas; no padding.`
+      : `FORMAT: FULL STORY. Use 3-6 chapters and 6-14 beats total.`;
   return {
     system: SYSTEM_STORY_DESIGNER,
     user: `${subjectBlock(subject)}
@@ -122,12 +153,14 @@ FIDELITY RULES (critical):
 
 Design a storyboard for a narrated animated explainer built on this analogy. It should be charming and fun, with recurring characters that FIT THE ANALOGY'S WORLD (they need not be robots or people — they might be animals, plants, vehicles, sea creatures, food, etc.), expressive faces, a small mascot/sidekick if it fits, and light humour.
 
+${scope}
+
 Produce:
 - "title": the explainer's title (grounded in the analogy, with a little personality)
 - "subtitle": one sentence describing what the viewer will learn
 - "cast": 2-5 recurring CHARACTERS that appear across scenes, each FITTING THE ANALOGY'S WORLD (e.g. a bee, a sapling, a little plane, a submarine, a dumpling — not necessarily a robot or person). Each: {"name": a short friendly name (e.g. "Buzz the bee", "Sprout", "Philip"), "role": what they represent in the real system, "visual": a specific, reusable visual description an illustrator can redraw identically every time — colours, shape, distinguishing features (e.g. "a round honeybee: golden body with three black stripes, tiny translucent wings, big friendly eyes, a little satchel")}. These keep the characters consistent scene to scene.
-- "chapters": 3-6 chapters. Each: {"id": short kebab-case slug, "label": short nav label (the analogy phase, e.g. "The passport"), "question": the question this chapter answers, "technicalTitle": the real technical heading, "technicalNote": 1-3 sentences of accurate technical explanation, "sources": [] (leave empty)}
-- "beats": 6-14 beats total, in viewing order. Each beat is one scene. Each: {"id": short kebab-case slug, "chapterId": the id of the chapter it belongs to, "title": a short scene title, "captionOne": the first narration line (one short, lively sentence in the analogy's world — a little wit is welcome), "captionTwo": a second narration line (one short sentence, may connect analogy to reality), "takeaway": the single idea to remember from this beat (punchy, memorable), "artNote": a vivid visual description of the scene that NAMES which cast characters appear and what they're doing/feeling (expressions, funny details, props, a sidekick reacting)}
+- "chapters": the number of chapters indicated by FORMAT above. Each: {"id": short kebab-case slug, "label": short nav label (the analogy phase, e.g. "The passport"), "question": the question this chapter answers, "technicalTitle": the real technical heading, "technicalNote": 1-3 sentences of accurate technical explanation, "sources": [] (leave empty)}
+- "beats": the number of beats indicated by FORMAT above, in viewing order. Each beat is one scene. Each: {"id": short kebab-case slug, "chapterId": the id of the chapter it belongs to, "title": a short scene title, "captionOne": the first narration line (one short, lively sentence in the analogy's world — a little wit is welcome), "captionTwo": a second narration line (one short sentence, may connect analogy to reality), "takeaway": the single idea to remember from this beat (punchy, memorable), "artNote": a vivid visual description of the scene that NAMES which cast characters appear and what they're doing/feeling (expressions, funny details, props, a sidekick reacting)}
 - "glossary": 6-15 {"term","def"} entries defining the real technical terms in plain language, each tying back to the analogy where helpful.
 
 SIMPLICITY: one idea per scene. Prefer fewer, clearer beats over many. Captions are one short sentence; takeaways are punchy. The FIRST scene especially must be dead simple — it should pass the "whiteboard test" (a viewer could redraw/retell it from memory). Don't pad with scenes that don't add a new idea.
