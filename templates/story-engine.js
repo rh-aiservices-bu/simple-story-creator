@@ -50,6 +50,8 @@
     const beats = Array.isArray(story.beats) ? story.beats : [];
     const chapters = Array.isArray(story.chapters) ? story.chapters : [];
     const glossary = Array.isArray(story.glossary) ? story.glossary : [];
+    // Diagram mode: one shared SVG revealed step by step (whiteboard style).
+    const diagramMode = story.mode === "diagram" && !!story.diagramSvg;
 
     const chapterFor = (beat) =>
       chapters.find((c) => c.id === beat.chapterId) || null;
@@ -253,7 +255,38 @@
       techBody.innerHTML = html;
     }
 
+    function setupDiagram() {
+      layerA.innerHTML = story.diagramSvg;
+      layerA.classList.add("show");
+      layerA.querySelectorAll("[data-step]").forEach((g) => {
+        g.style.opacity = "0";
+        g.style.visibility = "hidden";
+      });
+    }
+    // Reveal all diagram groups up to the current step; animate the newest one.
+    function revealDiagram() {
+      layerA.querySelectorAll("[data-step]").forEach((g) => {
+        const s = parseInt(g.getAttribute("data-step"), 10) || 0;
+        if (s <= current + 1) {
+          g.style.visibility = "visible";
+          g.style.opacity = "1";
+          if (s === current + 1 && !reduceMotion) {
+            g.classList.remove("sp-reveal");
+            void g.getBoundingClientRect();
+            g.classList.add("sp-reveal");
+          }
+        } else {
+          g.style.opacity = "0";
+          g.style.visibility = "hidden";
+        }
+      });
+    }
+
     function showArt(beat) {
+      if (diagramMode) {
+        revealDiagram();
+        return;
+      }
       if (beat.svg) {
         idleLayer.innerHTML = beat.svg;
       } else if (opts.drawing && opts.drawing(beat.id)) {
@@ -296,6 +329,7 @@
       try { s.pauseAnimations(); s.setCurrentTime(100000); } catch {}
     }
     function applySceneMotion() {
+      if (diagramMode) return;
       if (reduceMotion) finalFrame();
       else if (playing) startMotion();
       else finalFrame();
@@ -359,9 +393,11 @@
         beatStart = performance.now() - (shown / 100) * beatDuration * 1000;
         rafId = requestAnimationFrame(tick);
       }
-      if (reduceMotion) finalFrame();
-      else if (playing) startMotion();
-      else pauseMotion();
+      if (!diagramMode) {
+        if (reduceMotion) finalFrame();
+        else if (playing) startMotion();
+        else pauseMotion();
+      }
     }
 
     // ---- Glossary ------------------------------------------------------------
@@ -400,6 +436,7 @@
     });
 
     // ---- Go ------------------------------------------------------------------
+    if (diagramMode) setupDiagram();
     buildNav();
     if (beats.length) {
       select(0);

@@ -14,6 +14,7 @@ import {
   refineAnalogyPrompt,
   analyzeAnalogyPrompt,
   suggestFormatPrompt,
+  diagramPrompt,
   storyboardPrompt,
   reviseCopyPrompt,
   beatArtPrompt,
@@ -270,6 +271,33 @@ export async function generateStoryboard(subject, chosen, format, llm) {
     .filter((c) => c && c.name)
     .map((c) => ({ name: c.name, role: c.role || "", visual: c.visual || "" }));
   return { title: data.title || "", subtitle: data.subtitle || "", cast, chapters, beats, glossary };
+}
+
+export async function generateDiagram(subject, chosen, llm) {
+  const text = await complete({ ...diagramPrompt(subject, chosen), maxTokens: 20000, llm });
+  const pick = (tag) => {
+    const m = text.match(new RegExp("<" + tag + ">([\\s\\S]*?)</" + tag + ">", "i"));
+    return m ? m[1].trim() : "";
+  };
+  const title = pick("title");
+  const subtitle = pick("subtitle");
+  let steps = [];
+  try { steps = JSON.parse(pick("steps") || "[]"); } catch { steps = []; }
+  let glossary = [];
+  try { glossary = JSON.parse(pick("glossary") || "[]"); } catch { glossary = []; }
+  const svg = sanitizeSvg(text);
+  if (!svg) throw new Error("The model did not return a usable diagram SVG.");
+  steps = (Array.isArray(steps) ? steps : []).map((s, i) => ({
+    title: s.title || `Step ${i + 1}`,
+    captionOne: s.captionOne || "",
+    captionTwo: s.captionTwo || "",
+    takeaway: s.takeaway || "",
+  }));
+  if (!steps.length) steps = [{ title: "The diagram", captionOne: "", captionTwo: "", takeaway: "" }];
+  glossary = (Array.isArray(glossary) ? glossary : [])
+    .filter((g) => g && g.term)
+    .map((g) => ({ term: g.term, def: g.def || "" }));
+  return { title, subtitle, steps, glossary, svg };
 }
 
 export async function factCheckBeat(subject, chosen, beat, chapter, llm) {

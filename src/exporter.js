@@ -38,6 +38,8 @@ export function storyFromProject(project) {
     title: sb.title || project.name || "Untitled story",
     subtitle: sb.subtitle || "",
     navigationHint: sb.navigationHint || "",
+    mode: sb.mode || "story",
+    diagramSvg: sb.diagramSvg || "",
     chapters: (sb.chapters || []).map((c) => ({
       id: c.id,
       label: c.label,

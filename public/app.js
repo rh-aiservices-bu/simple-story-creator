@@ -656,6 +656,7 @@
     const FORMATS = [
       ["story", "Full story", "Narrated, multi-chapter, several scenes."],
       ["quick", "Quick explainer", "Just the essentials — a few simple scenes."],
+      ["diagram", "Whiteboard diagram", "One diagram drawn step by step, with a talk track."],
     ];
     FORMATS.forEach(([key, label, desc]) => {
       const sel = state.project.format === key;
@@ -735,6 +736,11 @@
 
     if (!sb.beats.length) {
       renderAnalogyReview(root);
+      return;
+    }
+
+    if (sb.mode === "diagram") {
+      renderDiagramEditor(root);
       return;
     }
 
@@ -916,56 +922,7 @@
       );
     }
 
-    const fc = state.factCheck[b.id];
-    if (fc) {
-      const meta = {
-        ok: ["fc-ok", "Accurate"],
-        minor: ["fc-minor", "Minor issue"],
-        wrong: ["fc-wrong", "Likely inaccurate"],
-      }[fc.verdict] || ["fc-minor", "Checked"];
-      const row = h(
-        "div",
-        { class: "beat-factcheck " + meta[0] },
-        h("span", { class: "fc-chip" }, meta[1]),
-        fc.note ? h("span", { class: "fc-note" }, " " + fc.note) : null,
-      );
-      if (fc.fix) {
-        row.appendChild(
-          h(
-            "div",
-            { class: "row", style: "margin-top:6px" },
-            h("button", { class: "btn btn-sm btn-accent", onclick: () => applyFactFix(b) }, "Apply suggested fix"),
-            h("button", { class: "btn btn-sm", onclick: () => { delete state.factCheck[b.id]; renderEditor(); } }, "Dismiss"),
-          ),
-        );
-      } else {
-        row.appendChild(
-          h(
-            "div",
-            { class: "row", style: "margin-top:6px" },
-            h("button", { class: "btn btn-sm", onclick: () => { delete state.factCheck[b.id]; renderEditor(); } }, "Dismiss"),
-          ),
-        );
-      }
-      fields.appendChild(row);
-    }
-
-    const sc = state.simplicity[b.id];
-    if (sc) {
-      const meta = { ok: ["fc-ok", "Clear"], busy: ["fc-minor", "Too busy"] }[sc.verdict] || ["fc-minor", "Checked"];
-      const row = h(
-        "div",
-        { class: "beat-factcheck " + meta[0] },
-        h("span", { class: "fc-chip" }, meta[1]),
-        sc.note ? h("span", { class: "fc-note" }, " " + sc.note) : null,
-      );
-      const actions = h("div", { class: "row", style: "margin-top:6px" });
-      if (sc.fix) actions.appendChild(h("button", { class: "btn btn-sm btn-accent", onclick: () => applySimplicityFix(b) }, "Apply simpler wording"));
-      if (sc.artAdvice && b.svg) actions.appendChild(h("button", { class: "btn btn-sm", onclick: (e) => simplifyArt(b, sc.artAdvice, e.target) }, "Simplify art"));
-      actions.appendChild(h("button", { class: "btn btn-sm", onclick: () => { delete state.simplicity[b.id]; renderEditor(); } }, "Dismiss"));
-      row.appendChild(actions);
-      fields.appendChild(row);
-    }
+    appendReviewChips(fields, b);
 
     // Feedback area: suggest changes to this scene's animation and re-render.
     if (b.svg && canFeedback()) {
@@ -1097,6 +1054,115 @@
     return wrap;
   }
 
+  // Append fact-check + simplicity verdict chips (shared by scene & diagram-step editors).
+  function appendReviewChips(fields, b) {
+    const fc = state.factCheck[b.id];
+    if (fc) {
+      const meta = {
+        ok: ["fc-ok", "Accurate"],
+        minor: ["fc-minor", "Minor issue"],
+        wrong: ["fc-wrong", "Likely inaccurate"],
+      }[fc.verdict] || ["fc-minor", "Checked"];
+      const row = h(
+        "div",
+        { class: "beat-factcheck " + meta[0] },
+        h("span", { class: "fc-chip" }, meta[1]),
+        fc.note ? h("span", { class: "fc-note" }, " " + fc.note) : null,
+      );
+      const actions = h("div", { class: "row", style: "margin-top:6px" });
+      if (fc.fix) actions.appendChild(h("button", { class: "btn btn-sm btn-accent", onclick: () => applyFactFix(b) }, "Apply suggested fix"));
+      actions.appendChild(h("button", { class: "btn btn-sm", onclick: () => { delete state.factCheck[b.id]; renderEditor(); } }, "Dismiss"));
+      row.appendChild(actions);
+      fields.appendChild(row);
+    }
+
+    const sc = state.simplicity[b.id];
+    if (sc) {
+      const meta = { ok: ["fc-ok", "Clear"], busy: ["fc-minor", "Too busy"] }[sc.verdict] || ["fc-minor", "Checked"];
+      const row = h(
+        "div",
+        { class: "beat-factcheck " + meta[0] },
+        h("span", { class: "fc-chip" }, meta[1]),
+        sc.note ? h("span", { class: "fc-note" }, " " + sc.note) : null,
+      );
+      const actions = h("div", { class: "row", style: "margin-top:6px" });
+      if (sc.fix) actions.appendChild(h("button", { class: "btn btn-sm btn-accent", onclick: () => applySimplicityFix(b) }, "Apply simpler wording"));
+      if (sc.artAdvice && b.svg) actions.appendChild(h("button", { class: "btn btn-sm", onclick: (e) => simplifyArt(b, sc.artAdvice, e.target) }, "Simplify art"));
+      actions.appendChild(h("button", { class: "btn btn-sm", onclick: () => { delete state.simplicity[b.id]; renderEditor(); } }, "Dismiss"));
+      row.appendChild(actions);
+      fields.appendChild(row);
+    }
+  }
+
+  // ---- Diagram (whiteboard) editor ------------------------------------------
+  function renderDiagramEditor(root) {
+    const p = state.project;
+    const sb = p.storyboard;
+    const layout = h("div", { class: "sb-layout" });
+    const left = h("div", {});
+    const right = h(
+      "div",
+      { class: "preview-pane" },
+      h("div", { class: "row", style: "margin-bottom:8px" }, h("h2", { style: "margin:0" }, "Live preview"), h("div", { class: "spacer" }), h("button", { class: "btn btn-sm", onclick: refreshPreview }, "↻ Refresh")),
+      h("div", { class: "preview-host", id: "preview-host" }),
+    );
+    layout.appendChild(left);
+    layout.appendChild(right);
+    root.appendChild(layout);
+
+    left.appendChild(
+      h("div", { class: "sb-actionbar" },
+        h("button", { class: "btn btn-accent", onclick: (e) => generateStoryboard(e.target, true) }, "↻ Regenerate diagram"),
+        canFeedback() && h("button", { class: "btn", onclick: () => factCheckAll() }, "✓ Fact-check all"),
+        canFeedback() && h("button", { class: "btn", onclick: () => simplicityCheckAll() }, "◇ Simplicity all"),
+        h("span", { class: "muted", style: "font-size:13px" }, `${sb.beats.length} step${sb.beats.length === 1 ? "" : "s"} · a diagram drawn in sequence`),
+      ),
+    );
+
+    left.appendChild(
+      h("div", { class: "card", style: "margin-bottom:18px" },
+        labeledInput("Title", sb.title, (v) => { sb.title = v; scheduleSave(); }),
+        labeledInput("Subtitle", sb.subtitle, (v) => { sb.subtitle = v; scheduleSave(); }),
+      ),
+    );
+
+    left.appendChild(h("h2", {}, "Steps (revealed in order)"));
+    sb.beats.forEach((b, idx) => left.appendChild(renderDiagramStep(b, idx)));
+    left.appendChild(
+      h("div", { class: "row", style: "margin:8px 0 20px" },
+        h("button", { class: "btn btn-sm", onclick: () => { sb.beats.push({ id: "step-" + Date.now(), chapterId: "diagram", title: "New step", captionOne: "", captionTwo: "", takeaway: "", svg: "" }); scheduleSave(); renderEditor(); } }, "+ Add step"),
+      ),
+    );
+
+    left.appendChild(renderGlossaryEditor());
+    left.appendChild(
+      h("div", { class: "row", style: "margin-top:20px" },
+        h("button", { class: "btn btn-primary", onclick: () => goPhase("built") }, "Approve & build →"),
+      ),
+    );
+    refreshPreview();
+  }
+
+  function renderDiagramStep(b, idx) {
+    const card = h("div", { class: "card", style: "margin-bottom:10px" });
+    card.appendChild(inlineInput("Step title", b.title, (v) => { b.title = v; }));
+    card.appendChild(inlineInput("Caption line 1", b.captionOne, (v) => { b.captionOne = v; delete state.factCheck[b.id]; delete state.simplicity[b.id]; }));
+    card.appendChild(inlineInput("Caption line 2", b.captionTwo, (v) => { b.captionTwo = v; delete state.factCheck[b.id]; delete state.simplicity[b.id]; }));
+    card.appendChild(inlineInput("Takeaway", b.takeaway, (v) => { b.takeaway = v; delete state.factCheck[b.id]; delete state.simplicity[b.id]; }));
+    card.appendChild(
+      h("div", { class: "beat-actions" },
+        h("button", { class: "btn btn-sm", onclick: (e) => regenCopy(b, e.target) }, "↻ Text"),
+        canFeedback() && h("button", { class: "btn btn-sm", onclick: (e) => factCheckBeat(b, e.target) }, "✓ Fact-check"),
+        canFeedback() && h("button", { class: "btn btn-sm", onclick: (e) => simplicityCheckBeat(b, e.target) }, "◇ Simplicity"),
+        h("button", { class: "btn btn-sm", onclick: () => moveBeat(idx, -1) }, "↑"),
+        h("button", { class: "btn btn-sm", onclick: () => moveBeat(idx, 1) }, "↓"),
+        h("button", { class: "btn btn-sm btn-danger", onclick: () => deleteBeat(b) }, "Delete"),
+      ),
+    );
+    appendReviewChips(card, b);
+    return card;
+  }
+
   function renderGlossaryEditor() {
     const sb = state.project.storyboard;
     const wrap = h("div", { class: "card", style: "margin-top:20px" }, h("h2", {}, "Glossary"));
@@ -1119,8 +1185,28 @@
     const p = state.project;
     if (regen && !confirm("Regenerate the whole storyboard? This replaces all scenes and loses current art.")) return;
     busy(btn, true, "Generating…");
-    setActivity("Designing the storyboard…");
+    setActivity(p.format === "diagram" ? "Designing the whiteboard diagram…" : "Designing the storyboard…");
     try {
+      if (p.format === "diagram") {
+        const d = await api("/api/llm/diagram", {
+          method: "POST",
+          body: withLlm({ subject: p.subject, chosen: p.narrative.chosen }),
+        });
+        p.storyboard.mode = "diagram";
+        p.storyboard.title = d.title || p.storyboard.title || p.name;
+        p.storyboard.subtitle = d.subtitle || "";
+        p.storyboard.diagramSvg = d.svg;
+        p.storyboard.cast = [];
+        p.storyboard.chapters = [{ id: "diagram", label: "The walkthrough", question: "", technicalTitle: "", technicalNote: "", sources: [] }];
+        p.storyboard.beats = (d.steps || []).map((s, i) => ({ id: "step-" + i, chapterId: "diagram", title: s.title, captionOne: s.captionOne, captionTwo: s.captionTwo, takeaway: s.takeaway, svg: "" }));
+        p.storyboard.glossary = d.glossary || [];
+        scheduleSave();
+        renderEditor();
+        toast("Diagram generated");
+        return;
+      }
+      p.storyboard.mode = "story";
+      p.storyboard.diagramSvg = "";
       const { storyboard } = await api("/api/llm/storyboard", {
         method: "POST",
         body: withLlm({ subject: p.subject, chosen: p.narrative.chosen, format: p.format || "story" }),
@@ -1714,6 +1800,8 @@
       title: sb.title || p.name,
       subtitle: sb.subtitle,
       navigationHint: sb.navigationHint,
+      mode: sb.mode || "story",
+      diagramSvg: sb.diagramSvg || "",
       chapters: sb.chapters,
       beats: sb.beats,
       glossary: sb.glossary,

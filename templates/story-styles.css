@@ -322,6 +322,25 @@
   padding: 24px;
   text-align: center;
 }
+/* Diagram mode: each step group reveals as it becomes current. */
+.sp-layer [data-step] {
+  transition: opacity 0.4s ease;
+}
+.sp-layer [data-step].sp-reveal {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: sp-stepin 0.55s ease-out;
+}
+@keyframes sp-stepin {
+  from {
+    opacity: 0;
+    transform: translateY(12px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
 .sp-loading {
   display: flex;
   align-items: center;

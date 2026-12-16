@@ -227,6 +227,40 @@ Shape:
   };
 }
 
+// ---- Phase 2: whiteboard diagram -------------------------------------------
+
+export const SYSTEM_DIAGRAM = `You are a whiteboard explainer designer. You create ONE simple diagram that a presenter builds up step by step, like drawing on a whiteboard — each step adds a piece and has a short talk track. You obsess over the whiteboard test: a viewer could glance at the finished diagram and redraw it from memory.`;
+
+export function diagramPrompt(subject, chosen) {
+  const notes = chosen && chosen.notes ? String(chosen.notes).trim() : "";
+  return {
+    system: SYSTEM_DIAGRAM,
+    user: `${subjectBlock(subject)}
+${chosen?.title ? `Anchoring idea/analogy: ${chosen.title} — ${chosen.pitch || ""}\n` : ""}${notes ? `Author's intent to honour: "${notes}"\n` : ""}
+Design a SINGLE diagram that is revealed step by step (a presenter drawing on a whiteboard), plus the talk track for each step.
+
+Hard rules:
+- The finished diagram must pass the whiteboard test: at most ~6-7 boxes total, short labels, a few arrows. No clutter.
+- Reveal in 3-7 steps. Each step adds ONE or TWO new elements.
+- Build ONE self-contained <svg viewBox="0 0 1280 720">. Lay out the FINAL diagram so it reads clearly; then wrap each step's NEW elements in a group <g data-step="N"> (N = 1,2,3…). Every visible element must live inside exactly one <g data-step="N">. Earlier steps must make sense on their own.
+- Flat, friendly style; bold fills; rounded boxes; readable <text> labels. A small mascot is welcome but keep it simple.
+- No <script>, <style>, <foreignObject>, event handlers, or external refs. Do NOT add SMIL animation — the player handles the reveal.
+
+Respond in EXACTLY this format (no code fences, nothing else):
+<title>the explainer title</title>
+<subtitle>one sentence on what the viewer learns</subtitle>
+<steps>
+[ {"title":"short step title","captionOne":"one short talk-track sentence","captionTwo":"optional second short sentence","takeaway":"the one thing to remember"} ]
+</steps>
+<glossary>
+[ {"term":"...","def":"..."} ]
+</glossary>
+<svg viewBox="0 0 1280 720"> ...elements grouped by data-step... </svg>
+
+The number of entries in "steps" MUST equal the number of <g data-step> groups, in order.`,
+  };
+}
+
 // ---- Phase 2: simplicity check ---------------------------------------------
 
 export const SYSTEM_SIMPLICITY = `You are a ruthless editor for clarity. You judge whether a single explainer scene is simple enough to grasp instantly — it should pass the "whiteboard test": a viewer could glance at it and redraw or retell it from memory. You prefer one clear idea, few elements, and short plain words, and you flag clutter and over-explanation. You are not checking accuracy, only simplicity.`;

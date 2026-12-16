@@ -160,6 +160,12 @@ app.post("/api/llm/suggest-format", h(async (req, res) => {
   res.json(await llm.suggestFormat(subject || {}, chosen || {}, llmFromReq(req)));
 }));
 
+app.post("/api/llm/diagram", h(async (req, res) => {
+  if (!requireLlm(req, res)) return;
+  const { subject, chosen } = req.body || {};
+  res.json(await llm.generateDiagram(subject || {}, chosen || {}, llmFromReq(req)));
+}));
+
 app.post("/api/llm/storyboard", h(async (req, res) => {
   if (!requireLlm(req, res)) return;
   const { subject, chosen, format } = req.body || {};

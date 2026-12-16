@@ -146,6 +146,16 @@ the project, and that your identity has the **Vertex AI User** role.
 
 ## Features
 
+### Formats
+
+On the analogy-review step you pick a **format** (or ask the model to suggest one):
+
+- **Full story** — a narrated, multi-chapter story with animated character scenes.
+- **Quick explainer** — just the essentials in a few simple scenes.
+- **Whiteboard diagram** — one diagram **drawn step by step**, like a presenter building it on a
+  whiteboard: each step reveals one or two more elements with its own talk track, driven by the same
+  step nav / progress bar. Kept deliberately simple (passes the whiteboard test).
+
 ### Drawing all scenes at once
 
 The storyboard has a **Draw all scenes** button (top of the page) that generates (and, where
