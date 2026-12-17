@@ -772,6 +772,53 @@ body.batch-busy #view {
   display: grid;
   gap: 6px;
 }
+.art-propose {
+  margin-top: 8px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #f7faf9;
+}
+.art-propose-note {
+  font-size: 12.5px;
+  color: var(--muted);
+  margin-bottom: 8px;
+}
+.art-propose-note strong {
+  color: var(--ink);
+}
+.art-propose-pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.art-propose-cell {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  overflow: hidden;
+  background: #fff;
+}
+.art-propose-cell svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.art-propose-label {
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  z-index: 1;
+  font-size: 10px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: #fff;
+  background: rgba(23, 56, 75, 0.72);
+  padding: 1px 6px;
+  border-radius: 5px;
+}
 .feedback-input {
   font-size: 13px;
   min-height: 46px;

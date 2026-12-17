@@ -114,6 +114,7 @@
     feedback: {}, // transient per-beat feedback drafts, keyed by beat id
     factCheck: {}, // transient per-beat fact-check results, keyed by beat id
     simplicity: {}, // transient per-beat simplicity results, keyed by beat id
+    pendingArt: {}, // transient proposed art revision awaiting Apply/Keep, by beat id
     batchRunning: false,
     batchCancel: false,
   };
@@ -930,6 +931,29 @@
 
     appendReviewChips(fields, b);
 
+    // Non-destructive proposed art revision (from Re-check): show before/after.
+    const pend = state.pendingArt[b.id];
+    if (pend) {
+      const before = h("div", { class: "art-propose-cell" }, h("span", { class: "art-propose-label" }, "Current"));
+      before.insertAdjacentHTML("beforeend", b.svg || "");
+      const after = h("div", { class: "art-propose-cell" }, h("span", { class: "art-propose-label" }, "Proposed"));
+      after.insertAdjacentHTML("beforeend", pend.svg || "");
+      fields.appendChild(
+        h(
+          "div",
+          { class: "art-propose" },
+          h("div", { class: "art-propose-note" }, h("strong", {}, "Proposed change: "), pend.critique),
+          h("div", { class: "art-propose-pair" }, before, after),
+          h(
+            "div",
+            { class: "row", style: "margin-top:8px" },
+            h("button", { class: "btn btn-sm btn-accent", onclick: () => applyArtProposal(b) }, "Apply change"),
+            h("button", { class: "btn btn-sm", onclick: () => discardArtProposal(b) }, "Keep original"),
+          ),
+        ),
+      );
+    }
+
     // Feedback area: suggest changes to this scene's animation and re-render.
     if (b.svg && canFeedback()) {
       const ta = h("textarea", {
@@ -1301,6 +1325,7 @@
         }),
       });
       b.svg = svg;
+      delete state.pendingArt[b.id];
       if (thumb) thumb.innerHTML = svg;
       scheduleSave();
       // Automatically run the visual animation check when a browser is available.
@@ -1335,10 +1360,9 @@
     beatBusy(b, "Reviewing the animation…");
     try {
       const r = await apiRefine(b, "");
-      b.svg = r.svg;
-      b._lastCritique = r.critique || "Looks good.";
-      scheduleSave();
-      toast("Animation re-checked");
+      // Non-destructive: propose the change; the author chooses Apply or Keep.
+      state.pendingArt[b.id] = { critique: r.critique || "No notable issues found.", svg: r.svg };
+      toast("Review ready — Apply or keep the original");
     } catch (err) {
       toast(err.message, true);
     } finally {
@@ -1346,6 +1370,23 @@
       busy(btn, false, "✓ Re-check");
       renderEditor();
     }
+  }
+
+  function applyArtProposal(b) {
+    const p = state.pendingArt[b.id];
+    if (!p) return;
+    b.svg = p.svg;
+    b._lastCritique = p.critique;
+    delete state.pendingArt[b.id];
+    scheduleSave();
+    refreshPreview();
+    renderEditor();
+    toast("Applied the proposed change");
+  }
+  function discardArtProposal(b) {
+    delete state.pendingArt[b.id];
+    renderEditor();
+    toast("Kept the original");
   }
 
   async function applyFeedback(b, btn) {
@@ -1356,6 +1397,7 @@
     try {
       const r = await apiRefine(b, fb);
       b.svg = r.svg;
+      delete state.pendingArt[b.id];
       b._lastCritique = r.critique || "Applied: " + fb;
       state.feedback[b.id] = "";
       scheduleSave();
@@ -1761,6 +1803,7 @@
     try {
       const r = await apiRefine(b, advice || "Simplify this scene: fewer elements, pass the whiteboard test.");
       b.svg = r.svg;
+      delete state.pendingArt[b.id];
       b._lastCritique = r.critique || "Simplified the art.";
       scheduleSave();
       toast("Art simplified");
