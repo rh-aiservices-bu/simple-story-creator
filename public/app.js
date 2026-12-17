@@ -115,6 +115,7 @@
     factCheck: {}, // transient per-beat fact-check results, keyed by beat id
     simplicity: {}, // transient per-beat simplicity results, keyed by beat id
     pendingArt: {}, // transient proposed art revision awaiting Apply/Keep, by beat id
+    wb: { boxes: 6, words: 8 }, // adjustable whiteboard-test thresholds
     batchRunning: false,
     batchCancel: false,
   };
@@ -1162,6 +1163,100 @@
     }
   }
 
+  // Inspect the ACTUAL cumulative diagram, step by step (the whiteboard test).
+  function analyzeDiagram(sb, maxBoxes, maxWords) {
+    const out = { steps: [], finalBoxes: 0, finalWords: 0, finalLabels: 0, warnings: [] };
+    if (!sb.diagramSvg) return out;
+    let doc;
+    try {
+      doc = new DOMParser().parseFromString(sb.diagramSvg, "image/svg+xml");
+    } catch {
+      return out;
+    }
+    const svg = doc.querySelector("svg");
+    if (!svg || doc.querySelector("parsererror")) return out;
+    const vb = (svg.getAttribute("viewBox") || "0 0 1280 720").split(/\s+/).map(Number);
+    const area = (vb[2] || 1280) * (vb[3] || 720);
+    const isBg = (r) => {
+      const w = +r.getAttribute("width") || 0;
+      const hgt = +r.getAttribute("height") || 0;
+      return w * hgt > area * 0.6; // full-canvas background rect
+    };
+    const wordCount = (els) => els.reduce((s, t) => s + (t.textContent || "").trim().split(/\s+/).filter(Boolean).length, 0);
+    const groups = Array.from(svg.querySelectorAll("[data-step]")).sort(
+      (a, b) => (+a.getAttribute("data-step") || 0) - (+b.getAttribute("data-step") || 0),
+    );
+    groups.forEach((g, idx) => {
+      const rects = Array.from(g.querySelectorAll("rect")).filter((r) => !isBg(r));
+      const texts = Array.from(g.querySelectorAll("text"));
+      out.finalBoxes += rects.length;
+      out.finalLabels += texts.length;
+      out.finalWords += wordCount(texts);
+      const beat = sb.beats[idx];
+      const addsContent = rects.length + texts.length > 0;
+      const narrated = beat && ((beat.captionOne || "").trim() || (beat.captionTwo || "").trim());
+      const w = [];
+      if (addsContent && beat && !narrated) w.push("reveals content but has no narration");
+      out.steps.push({ step: idx + 1, title: beat ? beat.title : "", boxes: rects.length, words: wordCount(texts), warnings: w });
+    });
+    if (out.finalBoxes > maxBoxes) out.warnings.push(`${out.finalBoxes} boxes — over the ${maxBoxes}-box whiteboard limit`);
+    if (out.finalWords > maxWords) out.warnings.push(`${out.finalWords} label words — over the ${maxWords}-word limit`);
+    return out;
+  }
+
+  function renderWhiteboardCheck(sb) {
+    const card = h("details", { class: "card", style: "margin-bottom:18px" });
+    card.appendChild(h("summary", { class: "card-summary" }, "Whiteboard test"));
+    card.appendChild(h("div", { class: "muted", style: "font-size:13px;margin:6px 0 10px" }, "Inspects the actual diagram as it builds. Keep it glanceable — few boxes, few words, every step narrated."));
+    const boxesIn = h("input", { type: "number", min: "1", value: String(state.wb.boxes), style: "width:70px", oninput: (e) => { state.wb.boxes = Math.max(1, +e.target.value || 6); renderEditor(); } });
+    const wordsIn = h("input", { type: "number", min: "1", value: String(state.wb.words), style: "width:70px", oninput: (e) => { state.wb.words = Math.max(1, +e.target.value || 8); renderEditor(); } });
+    card.appendChild(
+      h("div", { class: "row", style: "gap:16px;margin-bottom:10px" },
+        h("label", { style: "font-size:12px" }, "Max boxes ", boxesIn),
+        h("label", { style: "font-size:12px" }, "Max label words ", wordsIn),
+      ),
+    );
+    const a = analyzeDiagram(sb, state.wb.boxes, state.wb.words);
+    const okBoxes = a.finalBoxes <= state.wb.boxes;
+    const okWords = a.finalWords <= state.wb.words;
+    card.appendChild(
+      h("div", { class: "metrics-row" },
+        h("div", { class: "metric " + (okBoxes ? "ok" : "warn") }, h("b", {}, String(a.finalBoxes)), " boxes"),
+        h("div", { class: "metric " + (okWords ? "ok" : "warn") }, h("b", {}, String(a.finalWords)), " label words"),
+        h("div", { class: "metric" }, h("b", {}, String(a.steps.length)), " steps"),
+      ),
+    );
+    const flagged = a.steps.filter((s) => s.warnings.length);
+    if (a.warnings.length || flagged.length) {
+      const ul = h("ul", { class: "wb-warnings" });
+      a.warnings.forEach((w) => ul.appendChild(h("li", {}, w)));
+      flagged.forEach((s) => ul.appendChild(h("li", {}, `Step ${s.step} (${s.title || "untitled"}): ${s.warnings.join("; ")}`)));
+      card.appendChild(ul);
+    } else {
+      card.appendChild(h("div", { class: "muted", style: "font-size:13px" }, "✓ Passes the whiteboard test at these thresholds."));
+    }
+    return card;
+  }
+
+  // Hide the diagram and prompt the author (or a colleague) to recall it.
+  function toggleRecall() {
+    const host = $("#preview-host");
+    if (!host) return;
+    const existing = host.querySelector(".recall-overlay");
+    if (existing) {
+      existing.remove();
+      return;
+    }
+    const ov = h(
+      "div",
+      { class: "recall-overlay" },
+      h("strong", {}, "Can you redraw it from memory?"),
+      h("p", {}, "Which steps did you see? What connected them?"),
+      h("button", { class: "btn btn-sm", onclick: () => ov.remove() }, "Show the diagram"),
+    );
+    host.appendChild(ov);
+  }
+
   // ---- Diagram (whiteboard) editor ------------------------------------------
   function renderDiagramEditor(root) {
     const p = state.project;
@@ -1171,7 +1266,11 @@
     const right = h(
       "div",
       { class: "preview-pane" },
-      h("div", { class: "row", style: "margin-bottom:8px" }, h("h2", { style: "margin:0" }, "Live preview"), h("div", { class: "spacer" }), h("button", { class: "btn btn-sm", onclick: refreshPreview }, "↻ Refresh")),
+      h("div", { class: "row", style: "margin-bottom:8px" },
+        h("h2", { style: "margin:0" }, "Live preview"),
+        h("div", { class: "spacer" }),
+        h("button", { class: "btn btn-sm", onclick: toggleRecall }, "🧠 Test recall"),
+        h("button", { class: "btn btn-sm", onclick: refreshPreview }, "↻ Refresh")),
       h("div", { class: "preview-host", id: "preview-host" }),
     );
     layout.appendChild(left);
@@ -1193,6 +1292,8 @@
         labeledInput("Subtitle", sb.subtitle, (v) => { sb.subtitle = v; scheduleSave(); }),
       ),
     );
+
+    left.appendChild(renderWhiteboardCheck(sb));
 
     left.appendChild(h("h2", {}, "Steps (revealed in order)"));
     sb.beats.forEach((b, idx) => left.appendChild(renderDiagramStep(b, idx)));
