@@ -964,18 +964,6 @@ body.batch-busy #view {
   font-size: 13px;
   padding: 6px 8px;
 }
-.beat-critique {
-  margin-top: 8px;
-  font-size: 12.5px;
-  color: var(--muted);
-  background: #f5f7f8;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  padding: 7px 10px;
-}
-.beat-critique strong {
-  color: var(--accent-2);
-}
 .beat-factcheck {
   margin-top: 8px;
   font-size: 12.5px;

@@ -999,12 +999,6 @@
       ),
     );
 
-    if (b._lastCritique) {
-      fields.appendChild(
-        h("div", { class: "beat-critique" }, h("strong", {}, "Animation check: "), b._lastCritique),
-      );
-    }
-
     appendReviewChips(fields, b);
 
     // Non-destructive proposed art revision (from Re-check): show before/after.
