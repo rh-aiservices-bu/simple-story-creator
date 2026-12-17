@@ -439,7 +439,8 @@
     if (diagramMode) setupDiagram();
     buildNav();
     if (beats.length) {
-      select(0);
+      const startAt = Math.min(Math.max(0, Number(opts.startIndex) || 0), beats.length - 1);
+      select(startAt);
       if (autoAdvance && !reduceMotion && opts.autoplay !== false) setPlaying(true);
       else setPlaying(false);
     } else {
@@ -448,6 +449,7 @@
     }
 
     return {
+      index: () => current,
       destroy() {
         if (rafId) cancelAnimationFrame(rafId);
         root.innerHTML = "";

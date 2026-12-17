@@ -106,8 +106,9 @@ Shape:
 // ---- Phase 1.5: suggest a format -------------------------------------------
 
 export const FORMAT_OPTIONS = {
-  story: "Full story — a narrated, multi-chapter story with several scenes (best for a rich topic with distinct stages).",
-  quick: "Quick explainer — just the essentials in a few scenes, dead simple (best for a single idea or a fast overview).",
+  story: "Full story — a narrated, multi-chapter story with several scenes (best for cause-and-effect or a rich topic with distinct stages).",
+  quick: "Quick explainer — just the essentials in a few scenes, dead simple (best for a single idea or one contrast).",
+  diagram: "Whiteboard diagram — one diagram drawn step by step with a talk track (best for showing how a few parts relate or connect).",
 };
 
 export function suggestFormatPrompt(subject, chosen) {
@@ -120,13 +121,14 @@ Chosen analogy: ${chosen?.title || "(none)"} — ${chosen?.pitch || ""}
 Recommend the best FORMAT for this explainer. Options:
 - "story": ${FORMAT_OPTIONS.story}
 - "quick": ${FORMAT_OPTIONS.quick}
+- "diagram": ${FORMAT_OPTIONS.diagram}
 
-Favour the SIMPLEST format that does the subject justice — don't pick "story" just because you can. A narrow or single-idea subject should be "quick".
+Favour the SIMPLEST format that does the subject justice — don't pick "story" just because you can. A narrow or single-idea subject should be "quick"; a subject about how parts relate/connect is often best as a "diagram".
 
 ${JSON_RULES}
 
 Shape:
-{"format":"story|quick","reason":"one short sentence"}`,
+{"format":"story|quick|diagram","reason":"one short sentence"}`,
   };
 }
 
@@ -158,7 +160,7 @@ ${scope}
 Produce:
 - "title": the explainer's title (grounded in the analogy, with a little personality)
 - "subtitle": one sentence describing what the viewer will learn
-- "cast": 2-5 recurring CHARACTERS that appear across scenes, each FITTING THE ANALOGY'S WORLD (e.g. a bee, a sapling, a little plane, a submarine, a dumpling — not necessarily a robot or person). Each: {"name": a short friendly name (e.g. "Buzz the bee", "Sprout", "Philip"), "role": what they represent in the real system, "visual": a specific, reusable visual description an illustrator can redraw identically every time — colours, shape, distinguishing features (e.g. "a round honeybee: golden body with three black stripes, tiny translucent wings, big friendly eyes, a little satchel")}. These keep the characters consistent scene to scene.
+- "cast": 1-5 recurring CHARACTERS that appear across scenes, each FITTING THE ANALOGY'S WORLD (e.g. a bee, a sapling, a little plane, a submarine, a dumpling — not necessarily a robot or person). If the analogy centres on a SINGLE actor (e.g. one team, one traveller who makes different choices), it is correct to have just ONE recurring character — do not invent extra characters to pad the cast. Each: {"name": a short friendly name (e.g. "Buzz the bee", "Sprout", "Philip"), "role": what they represent in the real system, "visual": a specific, reusable visual description an illustrator can redraw identically every time — colours, shape, distinguishing features (e.g. "a round honeybee: golden body with three black stripes, tiny translucent wings, big friendly eyes, a little satchel")}. These keep the characters consistent scene to scene.
 - "chapters": the number of chapters indicated by FORMAT above. Each: {"id": short kebab-case slug, "label": short nav label (the analogy phase, e.g. "The passport"), "question": the question this chapter answers, "technicalTitle": the real technical heading, "technicalNote": 1-3 sentences of accurate technical explanation, "sources": [] (leave empty)}
 - "beats": the number of beats indicated by FORMAT above, in viewing order. Each beat is one scene. Each: {"id": short kebab-case slug, "chapterId": the id of the chapter it belongs to, "title": a short scene title, "captionOne": the first narration line (one short, lively sentence in the analogy's world — a little wit is welcome), "captionTwo": a second narration line (one short sentence, may connect analogy to reality), "takeaway": the single idea to remember from this beat (punchy, memorable), "artNote": a vivid visual description of the scene that NAMES which cast characters appear and what they're doing/feeling (expressions, funny details, props, a sidekick reacting)}
 - "glossary": 6-15 {"term","def"} entries defining the real technical terms in plain language, each tying back to the analogy where helpful.

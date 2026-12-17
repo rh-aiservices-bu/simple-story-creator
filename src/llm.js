@@ -238,7 +238,7 @@ export async function analyzeAnalogy(subject, candidate, llm) {
 
 export async function suggestFormat(subject, chosen, llm) {
   const data = await completeJson(suggestFormatPrompt(subject, chosen), { llm });
-  const format = data.format === "quick" ? "quick" : "story";
+  const format = ["story", "quick", "diagram"].includes(data.format) ? data.format : "story";
   return { format, reason: data.reason || "" };
 }
 

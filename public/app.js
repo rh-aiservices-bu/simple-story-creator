@@ -124,6 +124,12 @@
     clearTimeout(saveTimer);
     saveTimer = setTimeout(doSave, 700);
   }
+  // Flush any pending (debounced) autosave now — call before export so the
+  // server has the latest edits.
+  async function flushSave() {
+    clearTimeout(saveTimer);
+    await doSave();
+  }
   async function doSave() {
     if (!state.project) return;
     try {
@@ -687,9 +693,9 @@
         method: "POST",
         body: withLlm({ subject: state.project.subject, chosen: state.project.narrative.chosen }),
       });
-      state.project.format = r.format === "quick" ? "quick" : "story";
+      state.project.format = ["story", "quick", "diagram"].includes(r.format) ? r.format : "story";
       scheduleSave();
-      const label = state.project.format === "quick" ? "Quick explainer" : "Full story";
+      const label = { story: "Full story", quick: "Quick explainer", diagram: "Whiteboard diagram" }[state.project.format];
       toast(`Suggested: ${label}${r.reason ? " — " + r.reason : ""}`);
     } catch (err) {
       toast(err.message, true);
@@ -963,8 +969,35 @@
   }
 
   // -- storyboard mutations --
+  // In diagram mode, keep the SVG's <g data-step> groups aligned with beat order.
+  // `mutate(svg, groups)` mutates the parsed SVG; afterwards data-step numbers are
+  // renumbered 1..N in document order to match the beats.
+  function withDiagramSvg(mutate) {
+    const sb = state.project.storyboard;
+    if (sb.mode !== "diagram" || !sb.diagramSvg) return;
+    try {
+      const doc = new DOMParser().parseFromString(sb.diagramSvg, "image/svg+xml");
+      const svg = doc.querySelector("svg");
+      if (!svg || doc.querySelector("parsererror")) return;
+      const groups = Array.from(svg.querySelectorAll("[data-step]"));
+      mutate(svg, groups);
+      Array.from(svg.querySelectorAll("[data-step]")).forEach((g, i) => g.setAttribute("data-step", String(i + 1)));
+      sb.diagramSvg = new XMLSerializer().serializeToString(svg);
+    } catch {
+      /* leave diagram as-is on any parse issue */
+    }
+  }
+
   function addBeat() {
     const sb = state.project.storyboard;
+    if (sb.mode === "diagram") {
+      sb.beats.push({ id: "step-" + Date.now(), chapterId: sb.chapters[0]?.id || "diagram", title: "New step", captionOne: "", captionTwo: "", takeaway: "", svg: "" });
+      // New whiteboard steps start as an empty (narration-only) group.
+      withDiagramSvg((svg) => { const g = svg.ownerDocument.createElementNS("http://www.w3.org/2000/svg", "g"); g.setAttribute("data-step", "x"); svg.appendChild(g); });
+      scheduleSave();
+      renderEditor();
+      return;
+    }
     const chId = sb.chapters[0]?.id || "";
     sb.beats.push({
       id: "beat-" + Date.now(),
@@ -982,7 +1015,9 @@
   function deleteBeat(b) {
     if (!confirm("Delete this scene?")) return;
     const sb = state.project.storyboard;
+    const idx = sb.beats.indexOf(b);
     sb.beats = sb.beats.filter((x) => x !== b);
+    if (idx >= 0) withDiagramSvg((svg, groups) => { if (groups[idx]) groups[idx].remove(); });
     scheduleSave();
     renderEditor();
   }
@@ -992,6 +1027,15 @@
     if (j < 0 || j >= sb.beats.length) return;
     const [item] = sb.beats.splice(idx, 1);
     sb.beats.splice(j, 0, item);
+    withDiagramSvg((svg, groups) => {
+      const a = groups[idx], b = groups[j];
+      if (a && b) {
+        const marker = svg.ownerDocument.createComment("");
+        a.parentNode.replaceChild(marker, a);
+        b.parentNode.replaceChild(a, b);
+        marker.parentNode.replaceChild(b, marker);
+      }
+    });
     scheduleSave();
     renderEditor();
   }
@@ -1130,7 +1174,7 @@
     sb.beats.forEach((b, idx) => left.appendChild(renderDiagramStep(b, idx)));
     left.appendChild(
       h("div", { class: "row", style: "margin:8px 0 20px" },
-        h("button", { class: "btn btn-sm", onclick: () => { sb.beats.push({ id: "step-" + Date.now(), chapterId: "diagram", title: "New step", captionOne: "", captionTwo: "", takeaway: "", svg: "" }); scheduleSave(); renderEditor(); } }, "+ Add step"),
+        h("button", { class: "btn btn-sm", onclick: () => addBeat() }, "+ Add step"),
       ),
     );
 
@@ -1811,9 +1855,14 @@
   function refreshPreview() {
     const host = $("#preview-host");
     if (!host || !window.StoryPlayer) return;
+    let startIndex = 0;
+    if (previewInst && previewInst.index) {
+      try { startIndex = previewInst.index(); } catch { startIndex = 0; }
+    }
     if (previewInst) previewInst.destroy();
     previewInst = window.StoryPlayer.mount(host, storyFromProject(state.project), {
       autoplay: false,
+      startIndex,
       drawing: (id) => state.drawing.has(id),
       drawingLabel: (id) => state.drawingLabel[id],
     });
@@ -1843,6 +1892,7 @@
     if (btn) busy(btn, true, "Building…");
     setActivity("Building the story file…");
     try {
+      await flushSave(); // ensure the export reflects the latest unsaved edits
       const { html } = await api(`/api/projects/${state.project.id}/export`, { method: "POST" });
       state._builtHtml = html;
       const wrap = $("#build-wrap");
