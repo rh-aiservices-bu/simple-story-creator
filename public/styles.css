@@ -760,6 +760,140 @@ body.batch-busy #view {
   opacity: 0.45;
   pointer-events: none;
 }
+
+/* ---- Motion editor ---- */
+.motion-box {
+  width: min(1100px, 96vw);
+}
+.motion-body {
+  padding: 16px 18px 18px;
+}
+.motion-canvas {
+  aspect-ratio: 16 / 9;
+  width: 100%;
+  background: #eef4f8;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow: hidden;
+}
+.motion-canvas svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.motion-transport {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 12px 0;
+}
+.motion-scrub {
+  flex: 1;
+  accent-color: var(--accent-2);
+}
+.motion-clock {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  font-size: 13px;
+  color: var(--muted);
+  min-width: 48px;
+  text-align: right;
+}
+.motion-lower {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 240px;
+  gap: 16px;
+}
+.motion-timeline {
+  position: relative;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 8px 10px;
+  min-height: 120px;
+  max-height: 300px;
+  overflow: auto;
+  background: #fff;
+}
+.motion-row {
+  display: grid;
+  grid-template-columns: 150px minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  height: 32px;
+  cursor: pointer;
+  border-radius: 6px;
+  padding: 0 4px;
+}
+.motion-row:hover {
+  background: #f4f7f7;
+}
+.motion-row.sel {
+  background: #e8f6f1;
+}
+.motion-row.locked {
+  cursor: default;
+  color: var(--muted);
+}
+.motion-name {
+  font-size: 12.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.motion-track {
+  position: relative;
+  height: 14px;
+  background: #eef3f3;
+  border-radius: 7px;
+}
+.motion-bar {
+  position: absolute;
+  top: 0;
+  height: 100%;
+  border-radius: 7px;
+  background: var(--accent-2);
+  min-width: 4px;
+}
+.motion-bar.locked {
+  background: #b7c3c5;
+}
+.motion-playhead {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: var(--danger);
+  left: 0;
+  pointer-events: none;
+}
+.motion-inspector {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 12px;
+  background: #faf6ed;
+}
+.motion-field {
+  display: block;
+  font-size: 12px;
+  font-weight: 650;
+  margin-bottom: 10px;
+}
+.motion-field span {
+  display: block;
+  margin-bottom: 4px;
+}
+.motion-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 600;
+}
+@media (max-width: 760px) {
+  .motion-lower {
+    grid-template-columns: 1fr;
+  }
+}
 .beat .beat-actions {
   display: flex;
   gap: 6px;
