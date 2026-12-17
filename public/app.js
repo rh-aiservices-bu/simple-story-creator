@@ -1004,12 +1004,12 @@
       );
     }
 
-    // Feedback area: suggest changes to this scene's animation and re-render.
+    // Ask AI to change this scene — free-text design/motion edits via the model.
     if (b.svg && canFeedback()) {
       const ta = h("textarea", {
         class: "feedback-input",
         placeholder:
-          "Feedback on this animation — e.g. “open the door more slowly”, “the guest should walk in from the left”, “make the bell ring”",
+          "Describe a change — e.g. “make the character look more cartoonish”, “use warmer colours”, “add a wagging tail”, “open the door more slowly”",
         oninput: (e) => {
           state.feedback[b.id] = e.target.value;
         },
@@ -1019,11 +1019,12 @@
         h(
           "div",
           { class: "feedback-box" },
+          h("div", { class: "feedback-label", icon: "sparkle" }, "Ask AI to change this scene"),
           ta,
           h(
             "div",
             { class: "row" },
-            h("button", { class: "btn btn-sm btn-accent", onclick: (e) => applyFeedback(b, e.target, thumb) }, "Apply feedback & re-render"),
+            h("button", { class: "btn btn-sm btn-accent", icon: "sparkle", onclick: (e) => applyFeedback(b, e.target, thumb) }, "Apply with AI"),
           ),
         ),
       );
