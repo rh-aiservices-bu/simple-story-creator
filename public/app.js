@@ -7,11 +7,58 @@
   const view = $("#view");
   const saveStatus = $("#save-status");
 
+  // Line-icon set reused from the motion-editor prototype, for a cohesive look.
+  const GLYPHS = {
+    help: "M22 12A10 10 0 1 1 2 12a10 10 0 1 1 20 0M9 9a3 3 0 1 1 5 2.3Q12 12.5 12 14m0 3v.1",
+    folder: "M3 18V5q0-1 1-1h6l2 3h8v3M3 19l2-9h17l-2 9Z",
+    down: "M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5",
+    film: "M3 4h18v16H3ZM3 8h18M3 16h18M9 4v4m6-4v4M9 16v4m6-4v4",
+    board: "M3 4h18v13H3Zm9 13v4m-4 0h8M7 12l3-3 3 2 4-4",
+    undo: "M9 5 4 10l5 5m-5-5h10a6 6 0 0 1 6 6v3",
+    redo: "m15 5 5 5-5 5m5-5H10a6 6 0 0 0-6 6v3",
+    expand: "M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5",
+    edit: "M4 16 16 4q1-1 2 0l2 2q1 1 0 2L8 20l-5 1Zm10-10 4 4",
+    close: "M6 6l12 12M6 18 18 6",
+    play: "M6 3 20 12 6 21Z",
+    pause: "M6 4h4v16H6Zm8 0h4v16h-4Z",
+    restart: "M3 10a9 9 0 1 1 1 7M3 4v6h6",
+    prev: "m15 6-6 6 6 6",
+    next: "m9 6 6 6-6 6",
+    export: "M14 4h6v6m0-6-10 10m9-1v7H4V5h7",
+    plus: "M12 5v14M5 12h14",
+    check: "m5 12 4 4L19 6",
+    sparkle: "M12 3v5m0 8v5M3 12h5m8 0h5M6.5 6.5l3 3m5 5 3 3m0-11-3 3m-5 5-3 3",
+    sliders: "M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6",
+    checkDoc: "M5 3h14v18H5zM9 8h6M9 12h6M8.5 16.5l1.5 1.5 3-3",
+    search: "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14m6 13 4 4",
+  };
+  function iconEl(name) {
+    const ns = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(ns, "svg");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("class", "ico");
+    svg.setAttribute("aria-hidden", "true");
+    const p = document.createElementNS(ns, "path");
+    const attrs = {
+      d: GLYPHS[name] || "",
+      fill: name === "play" || name === "pause" ? "currentColor" : "none",
+      stroke: "currentColor",
+      "stroke-width": "1.8",
+      "stroke-linecap": "round",
+      "stroke-linejoin": "round",
+    };
+    for (const [k, v] of Object.entries(attrs)) p.setAttribute(k, v);
+    svg.append(p);
+    return svg;
+  }
+
   function h(tag, attrs = {}, ...kids) {
     const node = document.createElement(tag);
+    let iconName = null;
     for (const [k, v] of Object.entries(attrs)) {
       if (v == null || v === false) continue;
-      if (k === "class") node.className = v;
+      if (k === "icon") iconName = v;
+      else if (k === "class") node.className = v;
       else if (k === "html") node.innerHTML = v;
       else if (k.startsWith("on") && typeof v === "function")
         node.addEventListener(k.slice(2), v);
@@ -23,6 +70,7 @@
       if (kid == null || kid === false) continue;
       node.appendChild(typeof kid === "string" ? document.createTextNode(kid) : kid);
     }
+    if (iconName && GLYPHS[iconName]) node.prepend(iconEl(iconName));
     return node;
   }
 
@@ -234,8 +282,8 @@
       h(
         "div",
         { class: "row" },
-        h("button", { class: "btn", onclick: importProject }, "Import project…"),
-        h("button", { class: "btn btn-primary", onclick: newProject }, "+ New story"),
+        h("button", { class: "btn", icon: "folder", onclick: importProject }, "Import project…"),
+        h("button", { class: "btn btn-primary", icon: "plus", onclick: newProject }, "New story"),
       ),
     );
     view.appendChild(head);
@@ -354,7 +402,7 @@
     // ---- Left nav ----
     const nav = h("aside", { class: "editor-nav" });
     nav.appendChild(
-      h("button", { class: "btn btn-sm editor-back", onclick: goHome }, "← All stories"),
+      h("button", { class: "btn btn-sm editor-back", icon: "prev", onclick: goHome }, "All stories"),
     );
     nav.appendChild(h("div", { class: "editor-nav-eyebrow" }, "STEPS"));
 
@@ -390,7 +438,7 @@
       h(
         "div",
         { class: "editor-nav-foot" },
-        h("button", { class: "btn btn-sm", onclick: exportProjectJson }, "⤓ Export project"),
+        h("button", { class: "btn btn-sm", icon: "export", onclick: exportProjectJson }, "Export project"),
       ),
     );
     shell.appendChild(nav);
@@ -443,7 +491,7 @@
         { class: "row" },
         h(
           "button",
-          { class: "btn btn-primary", onclick: (e) => suggestAnalogies(e.target) },
+          { class: "btn btn-primary", icon: "sparkle", onclick: (e) => suggestAnalogies(e.target) },
           "Suggest analogies",
         ),
         h("button", { class: "btn", onclick: addOwnAnalogy }, "Write my own"),
@@ -626,7 +674,7 @@
       h("div", { class: "row", style: "justify-content:space-between;align-items:center" },
         h("span", { style: "font-weight:600;font-size:13px" }, "Mapping — analogy → real system"),
         canFeedback() &&
-          h("button", { class: "btn btn-sm", onclick: (e) => analyzeAnalogy(e.target) }, chosen.mapping.length ? "↻ Re-analyze" : "✦ Analyze my analogy"),
+          h("button", { class: "btn btn-sm", icon: "sparkle", onclick: (e) => analyzeAnalogy(e.target) }, chosen.mapping.length ? "Re-analyze" : "Analyze my analogy"),
       ),
     );
 
@@ -676,11 +724,11 @@
     });
     card.appendChild(fmtRow);
     if (canFeedback())
-      card.appendChild(h("button", { class: "btn btn-sm", style: "margin-top:8px", onclick: (e) => suggestFormat(e.target) }, "✦ Suggest a format"));
+      card.appendChild(h("button", { class: "btn btn-sm", icon: "sparkle", style: "margin-top:8px", onclick: (e) => suggestFormat(e.target) }, "Suggest a format"));
 
     card.appendChild(
       h("div", { class: "row", style: "margin-top:16px" },
-        h("button", { class: "btn btn-primary", onclick: (e) => generateStoryboard(e.target) }, "Generate storyboard →"),
+        h("button", { class: "btn btn-primary", icon: "sparkle", onclick: (e) => generateStoryboard(e.target) }, "Generate storyboard"),
         h("button", { class: "btn", onclick: () => goPhase("narrative") }, "← Back to narrative"),
       ),
     );
@@ -762,7 +810,7 @@
         { class: "row", style: "margin-bottom:8px" },
         h("h2", { style: "margin:0" }, "Live preview"),
         h("div", { class: "spacer" }),
-        h("button", { class: "btn btn-sm", onclick: refreshPreview }, "↻ Refresh"),
+        h("button", { class: "btn btn-sm", icon: "restart", onclick: refreshPreview }, "Refresh"),
       ),
       h("div", { class: "preview-host", id: "preview-host" }),
     );
@@ -778,13 +826,13 @@
         { class: "sb-actionbar" },
         h(
           "button",
-          { class: "btn btn-accent", onclick: () => drawAllScenes() },
-          remaining ? `✦ Draw all scenes (${remaining} to draw)` : "✦ Redraw all scenes",
+          { class: "btn btn-accent", icon: "sparkle", onclick: () => drawAllScenes() },
+          remaining ? `Draw all scenes (${remaining} to draw)` : "Redraw all scenes",
         ),
         canFeedback() &&
-          h("button", { class: "btn", onclick: () => factCheckAll() }, "✓ Fact-check all"),
+          h("button", { class: "btn", icon: "checkDoc", onclick: () => factCheckAll() }, "Fact-check all"),
         canFeedback() &&
-          h("button", { class: "btn", onclick: () => simplicityCheckAll() }, "◇ Simplicity all"),
+          h("button", { class: "btn", icon: "board", onclick: () => simplicityCheckAll() }, "Simplicity all"),
         h(
           "span",
           { class: "muted", style: "font-size:13px" },
@@ -830,7 +878,7 @@
       h(
         "div",
         { class: "row", style: "margin-top:20px" },
-        h("button", { class: "btn btn-primary", onclick: () => goPhase("built") }, "Approve & build →"),
+        h("button", { class: "btn btn-primary", icon: "check", onclick: () => goPhase("built") }, "Approve & build"),
       ),
     );
 
@@ -910,8 +958,8 @@
         "div",
         { class: "beat-actions" },
         h("button", { class: "btn btn-sm btn-accent", onclick: (e) => regenArt(b, e.target, thumb) }, b.svg ? "↻ Art" : "✎ Draw art"),
-        b.svg && h("button", { class: "btn btn-sm", onclick: () => openScenePreview(b) }, "⤢ Expand"),
-        b.svg && h("button", { class: "btn btn-sm", onclick: () => openMotionEditor(b) }, "✎ Edit motion"),
+        b.svg && h("button", { class: "btn btn-sm", icon: "expand", onclick: () => openScenePreview(b) }, "Expand"),
+        b.svg && h("button", { class: "btn btn-sm", icon: "edit", onclick: () => openMotionEditor(b) }, "Edit motion"),
         b.svg && canVisualCheck() &&
           h("button", { class: "btn btn-sm", onclick: (e) => recheckArt(b, e.target, thumb) }, "✓ Re-check"),
         h("button", { class: "btn btn-sm", onclick: (e) => regenCopy(b, e.target) }, "↻ Text"),
@@ -1270,8 +1318,8 @@
       h("div", { class: "row", style: "margin-bottom:8px" },
         h("h2", { style: "margin:0" }, "Live preview"),
         h("div", { class: "spacer" }),
-        h("button", { class: "btn btn-sm", onclick: toggleRecall }, "🧠 Test recall"),
-        h("button", { class: "btn btn-sm", onclick: refreshPreview }, "↻ Refresh")),
+        h("button", { class: "btn btn-sm", icon: "search", onclick: toggleRecall }, "Test recall"),
+        h("button", { class: "btn btn-sm", icon: "restart", onclick: refreshPreview }, "Refresh")),
       h("div", { class: "preview-host", id: "preview-host" }),
     );
     layout.appendChild(left);
@@ -1280,9 +1328,9 @@
 
     left.appendChild(
       h("div", { class: "sb-actionbar" },
-        h("button", { class: "btn btn-accent", onclick: (e) => generateStoryboard(e.target, true) }, "↻ Regenerate diagram"),
-        canFeedback() && h("button", { class: "btn", onclick: () => factCheckAll() }, "✓ Fact-check all"),
-        canFeedback() && h("button", { class: "btn", onclick: () => simplicityCheckAll() }, "◇ Simplicity all"),
+        h("button", { class: "btn btn-accent", icon: "restart", onclick: (e) => generateStoryboard(e.target, true) }, "Regenerate diagram"),
+        canFeedback() && h("button", { class: "btn", icon: "checkDoc", onclick: () => factCheckAll() }, "Fact-check all"),
+        canFeedback() && h("button", { class: "btn", icon: "board", onclick: () => simplicityCheckAll() }, "Simplicity all"),
         h("span", { class: "muted", style: "font-size:13px" }, `${sb.beats.length} step${sb.beats.length === 1 ? "" : "s"} · a diagram drawn in sequence`),
       ),
     );
@@ -1307,7 +1355,7 @@
     left.appendChild(renderGlossaryEditor());
     left.appendChild(
       h("div", { class: "row", style: "margin-top:20px" },
-        h("button", { class: "btn btn-primary", onclick: () => goPhase("built") }, "Approve & build →"),
+        h("button", { class: "btn btn-primary", icon: "check", onclick: () => goPhase("built") }, "Approve & build"),
       ),
     );
     refreshPreview();
@@ -2211,9 +2259,9 @@
       h(
         "div",
         { class: "row", style: "margin-bottom:14px" },
-        h("button", { class: "btn btn-primary", onclick: (e) => buildStory(e.target) }, "Build / Rebuild"),
-        h("button", { class: "btn btn-accent", id: "dl-html", onclick: downloadHtml, disabled: true }, "⤓ Download HTML"),
-        h("button", { class: "btn", onclick: () => goPhase("storyboard") }, "← Back to storyboard"),
+        h("button", { class: "btn btn-primary", icon: "board", onclick: (e) => buildStory(e.target) }, "Build / Rebuild"),
+        h("button", { class: "btn btn-accent", id: "dl-html", icon: "down", onclick: downloadHtml, disabled: true }, "Download HTML"),
+        h("button", { class: "btn", icon: "prev", onclick: () => goPhase("storyboard") }, "Back to storyboard"),
       ),
     );
     const frameWrap = h("div", { id: "build-wrap" });
