@@ -279,16 +279,16 @@ One scene:
 - Takeaway: ${beat.takeaway || "(none)"}
 - What the art shows: ${beat.artNote || "(none)"}
 
-Judge SIMPLICITY only (not accuracy):
-- Is it ONE clear idea? Would it pass the whiteboard test?
-- Are the captions short and jargon-light, or is the scene trying to say too much?
-- Does the art sound cluttered (too many elements / labels)?
+Judge SIMPLICITY OF THE MESSAGE only (not accuracy, and NOT visual richness — a detailed, layered illustration is fine and wanted; only flag the art if it is genuinely confusing or has no clear focal point):
+- Is it ONE clear idea? Could a viewer retell the point from memory?
+- Are the captions short and jargon-light, or is the scene trying to SAY too much?
+- Does the art have a clear focal point, or is the described scene so chaotic the main subject is lost?
 
 Return:
-- "verdict": "ok" (clear and minimal) or "busy" (too much going on / could be much simpler)
+- "verdict": "ok" (one clear idea, clear focal point) or "busy" (the message/captions try to say too much, or the scene has no clear subject)
 - "note": one sentence — what makes it busy, or confirming it's clear
 - "fix": null, OR an object with only the fields to change among {"captionOne","captionTwo","takeaway"}, rewritten shorter and clearer
-- "artAdvice": "" OR a short instruction to simplify the drawing (e.g. "drop the background props; show only the robot and the one door")
+- "artAdvice": "" OR a short instruction to clarify the drawing's FOCAL POINT if it's lost (do NOT ask to strip detail, backgrounds, or shading — e.g. "make the main character larger and centred so it's clearly the subject")
 
 ${JSON_RULES}
 
@@ -299,7 +299,7 @@ Shape:
 
 // ---- Phase 2/3: SVG scene art ----------------------------------------------
 
-export const SYSTEM_SVG_ARTIST = `You are a character illustrator who draws clean, flat, modern, ANIMATED vector scenes as SVG for a charming narrated explainer — friendly cartoon style with cute, expressive characters that fit the story's world (they might be animals, plants, vehicles, food, sea creatures, robots — whatever the analogy calls for), big expressive eyes, rounded shapes, and gentle humour. You output a single self-contained <svg> element and nothing else.`;
+export const SYSTEM_SVG_ARTIST = `You are a professional illustrator who draws polished, layered, modern flat-illustration ANIMATED vector scenes as SVG for a charming narrated explainer — the quality of a high-end editorial/app illustration: soft gradients, gentle shading and depth, a clear foreground/midground/background, and friendly, expressive characters that fit the story's world (they might be animals, plants, vehicles, food, sea creatures, robots — whatever the analogy calls for), with big expressive eyes, rounded shapes, and gentle humour. The result should look crafted and three-dimensional-ish, not a plain diagram. You output a single self-contained <svg> element and nothing else.`;
 
 function castBlock(cast) {
   if (!Array.isArray(cast) || !cast.length) return "";
@@ -325,14 +325,18 @@ This scene:
 - What to depict: ${beat.artNote || beat.title}
 
 Character & tone:
-- Draw expressive CHARACTERS, not just abstract shapes. They should fit this story's world (animals, plants, vehicles, food, sea creatures, robots, etc. — match the cast and analogy, don't default to robots). Give them big friendly eyes and clear emotions (eager, worried, smug, delighted).
-- Add a touch of humour: a funny expression, a tiny reacting sidekick/mascot, a small visual gag — tasteful, never cluttered.
-- Use a friendly cartoon style: rounded corners, bold flat fills, soft shadows (a simple ellipse under a character), clear silhouettes readable at thumbnail size.
+- Draw expressive CHARACTERS, not just abstract shapes. They should fit this story's world (animals, plants, vehicles, food, sea creatures, robots, etc. — match the cast and analogy, don't default to robots). Give them real detail (hair/fur, clothing or markings, hands, a face with big friendly eyes) and clear emotions (eager, worried, smug, delighted).
+- Add a touch of humour: a funny expression, a tiny reacting sidekick/mascot, a small visual gag — tasteful.
+
+Composition & craft (aim for a polished, layered illustration, like a high-end app/editorial illustration):
+- Build the scene in DEPTH LAYERS: a BACKGROUND (a sky via a <linearGradient>, a soft sun/glow via a <radialGradient>, and distant scenery like hills, a city skyline, trees or clouds), a MIDGROUND (the setting this beat takes place in), and a FOREGROUND (the main characters and key props, with a soft contact shadow — a blurred/low-opacity ellipse — grounding each one).
+- Give large shapes VOLUME with subtle shading: a second, slightly darker fill for shadowed sides, or a gentle <linearGradient> from light to slightly darker. Keep a single consistent light source across the scene.
+- Make props and vehicles read clearly with their defining details (windows, wheels, panels, handles, labels) rather than a single blob.
+- Rich is good, but keep it COHERENT and readable at thumbnail size: a clear focal point in the middle, uncluttered negative space around it, and a limited, harmonious palette (use ${pal}). Detail should add depth, not noise.
 
 Requirements:
 - Output a SINGLE <svg> element with viewBox="0 0 1280 720" (omit width/height, or set them to 1280/720).
-- Flat, friendly, illustrative style. Use ${pal}. Keep the centre of interest in the middle so it also reads as a storyboard thumbnail.
-- SIMPLICITY (important) — the scene must pass the "whiteboard test": someone could glance at it and redraw/retell it from memory. Show ONE clear idea with only a few distinct elements (aim for 6 or fewer key shapes/characters). No cluttered backgrounds, no crowd of tiny props or labels. When in doubt, leave it out.
+- Modern flat-illustration style with soft gradients and gentle depth. Use ${pal}. Keep the centre of interest in the middle so it also reads as a storyboard thumbnail.
 - Do NOT render the narration/captions or the scene title as large text in the artwork — the player shows those separately. Only use short in-scene labels (a sign, a badge, a document heading) where they genuinely aid understanding.
 - ANIMATE the scene with SMIL so it feels alive and helps tell this beat's story:
   - Use <animate>, <animateTransform type="translate|scale|rotate"> and/or <animateMotion> (with <mpath xlink:href="#somePathId"/> to move along a path).
@@ -345,7 +349,7 @@ Requirements:
   - IMPORTANT: the scene must also look correct and complete at its FINAL frame (the player shows the finished frame when paused), so don't rely on motion to make something readable.
 - Use only these elements: svg, g, defs, linearGradient, radialGradient, stop, rect, circle, ellipse, path, line, polygon, polyline, text, title, clipPath, use, plus the SMIL elements above. Inline style attributes are fine.
 - Do NOT include: <script>, <style>, <foreignObject>, event handlers (onload, onclick, …), or <image>/references to EXTERNAL URLs. (Fragment refs like href="#id" are fine.)
-- Keep it reasonably compact (ideally under ~14KB).
+- Keep it reasonably compact (ideally under ~30KB) — enough room for a layered, detailed scene, but don't pad with invisible or redundant geometry.
 
 Output ONLY the <svg>...</svg> markup, no code fences, no explanation.`,
   };

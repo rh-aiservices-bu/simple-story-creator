@@ -340,7 +340,7 @@ export async function reviseBeatCopy(subject, chosen, beat, instruction, llm) {
 }
 
 export async function generateBeatArt(subject, chosen, beat, palette, cast, llm) {
-  const text = await complete({ ...beatArtPrompt(subject, chosen, beat, palette, cast), maxTokens: 16000, llm });
+  const text = await complete({ ...beatArtPrompt(subject, chosen, beat, palette, cast), maxTokens: 28000, llm });
   const svg = sanitizeSvg(text);
   if (!svg) throw new Error("The model did not return usable SVG.");
   return svg;
@@ -355,11 +355,11 @@ export async function refineArtFromFrames(subject, chosen, beat, frames, feedbac
     })),
     { type: "text", text: validateArtInstruction(subject, chosen, beat, beat.svg || "", times, feedback, cast) },
   ];
-  const text = await complete({ system: SYSTEM_SVG_REVIEWER, content, maxTokens: 16000, llm });
+  const text = await complete({ system: SYSTEM_SVG_REVIEWER, content, maxTokens: 28000, llm });
   return parseCritiqueAndSvg(text);
 }
 
 export async function refineArtFromText(subject, chosen, beat, feedback, cast, llm) {
-  const text = await complete({ ...refineArtTextPrompt(subject, chosen, beat, beat.svg || "", feedback, cast), maxTokens: 16000, llm });
+  const text = await complete({ ...refineArtTextPrompt(subject, chosen, beat, beat.svg || "", feedback, cast), maxTokens: 28000, llm });
   return parseCritiqueAndSvg(text);
 }
