@@ -61,12 +61,28 @@ app.get("/api/projects/:id", h(async (req, res) => {
   res.json(p);
 }));
 
+// Re-sanitize every SVG field (beat art + diagram) at the write boundary, so
+// no untrusted/tampered SVG is ever stored, embedded in an export, or rendered.
+function sanitizeProjectSvgs(project) {
+  const sb = project && project.storyboard;
+  if (!sb) return;
+  if (Array.isArray(sb.beats)) {
+    for (const b of sb.beats) {
+      if (b && typeof b.svg === "string" && b.svg) b.svg = sanitizeSvg(b.svg);
+    }
+  }
+  if (typeof sb.diagramSvg === "string" && sb.diagramSvg) {
+    sb.diagramSvg = sanitizeSvg(sb.diagramSvg);
+  }
+}
+
 app.put("/api/projects/:id", h(async (req, res) => {
   const incoming = req.body || {};
   incoming.id = req.params.id;
   // Preserve createdAt if the client dropped it.
   const existing = await getProject(req.params.id);
   if (existing && !incoming.createdAt) incoming.createdAt = existing.createdAt;
+  sanitizeProjectSvgs(incoming);
   res.json(await saveProject(incoming));
 }));
 
@@ -81,13 +97,8 @@ app.post("/api/projects/import", h(async (req, res) => {
     createdAt: fresh.createdAt,
     updatedAt: fresh.updatedAt,
   };
-  // Re-sanitize any SVG carried in from an untrusted imported file.
-  const beats = merged.storyboard?.beats;
-  if (Array.isArray(beats)) {
-    for (const b of beats) {
-      if (b && typeof b.svg === "string" && b.svg) b.svg = sanitizeSvg(b.svg);
-    }
-  }
+  // Re-sanitize all SVG (beats + diagram) carried in from an untrusted file.
+  sanitizeProjectSvgs(merged);
   res.status(201).json(await saveProject(merged));
 }));
 
