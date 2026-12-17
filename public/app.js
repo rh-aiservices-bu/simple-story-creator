@@ -6,6 +6,17 @@
   const $ = (sel, root = document) => root.querySelector(sel);
   const view = $("#view");
   const saveStatus = $("#save-status");
+  const headerProject = $("#topbar-project");
+  // Pass a string (even "") to show the project name in the header; pass null to hide it (home).
+  function setHeaderProject(name) {
+    if (!headerProject) return;
+    if (name == null) {
+      headerProject.hidden = true;
+      return;
+    }
+    headerProject.textContent = name.trim() || "Untitled story";
+    headerProject.hidden = false;
+  }
 
   // Line-icon set reused from the motion-editor prototype, for a cohesive look.
   const GLYPHS = {
@@ -268,6 +279,7 @@
   async function renderHome() {
     state.project = null;
     saveStatus.textContent = "";
+    setHeaderProject(null);
     clearActivity();
     view.innerHTML = "";
     const projects = await api("/api/projects").catch((e) => {
@@ -283,7 +295,7 @@
         "div",
         { class: "row" },
         h("button", { class: "btn", icon: "folder", onclick: importProject }, "Import project…"),
-        h("button", { class: "btn btn-primary", icon: "plus", onclick: newProject }, "New story"),
+        h("button", { class: "btn btn-gold", icon: "plus", onclick: newProject }, "New story"),
       ),
     );
     view.appendChild(head);
@@ -395,6 +407,7 @@
   function renderEditor() {
     const p = state.project;
     view.innerHTML = "";
+    setHeaderProject(p.name || "");
 
     const shell = h("div", { class: "editor" });
     view.appendChild(shell);
@@ -451,7 +464,7 @@
         type: "text",
         value: p.name || "",
         placeholder: "Untitled story",
-        oninput: (e) => { p.name = e.target.value; scheduleSave(); },
+        oninput: (e) => { p.name = e.target.value; setHeaderProject(p.name); scheduleSave(); },
       }),
     );
     const body = h("div", {});
@@ -2115,7 +2128,7 @@
         "div",
         { class: "row", style: "margin-bottom:14px" },
         h("button", { class: "btn btn-primary", icon: "board", onclick: (e) => buildStory(e.target) }, "Build / Rebuild"),
-        h("button", { class: "btn btn-accent", id: "dl-html", icon: "down", onclick: downloadHtml, disabled: true }, "Download HTML"),
+        h("button", { class: "btn btn-gold", id: "dl-html", icon: "down", onclick: downloadHtml, disabled: true }, "Download HTML"),
         h("button", { class: "btn", icon: "prev", onclick: () => goPhase("storyboard") }, "Back to storyboard"),
       ),
     );
@@ -2210,6 +2223,33 @@
     }
   }
 
+  function openHelp() {
+    const step = (n, title, body) =>
+      h("div", { class: "help-step" },
+        h("span", { class: "help-num" }, String(n)),
+        h("div", {}, h("strong", {}, title), h("p", { class: "muted", style: "margin:2px 0 0;font-size:13px" }, body)));
+    const box = h(
+      "div",
+      { class: "modal-box modal-narrow" },
+      h("div", { class: "modal-head" }, h("strong", {}, "How Simple Story Creator works"), h("button", { class: "btn btn-sm", onclick: () => close() }, "✕")),
+      h(
+        "div",
+        { class: "modal-body" },
+        h("p", { class: "muted", style: "margin-top:0;font-size:13px" }, "Turn a technical subject into an animated, analogy-driven explainer in three steps, then export it as one self-contained HTML file."),
+        step(1, "Narrative", "Describe the subject and audience, then pick (and refine) an analogy the story will run on."),
+        step(2, "Storyboard", "Generate scenes with animated SVG art and captions. Draw all scenes at once, fact-check them, and fine-tune motion in Motion studio."),
+        step(3, "Build", "Render the approved storyboard into a single downloadable HTML page — no external dependencies."),
+        h("p", { class: "muted", style: "font-size:12.5px" }, "Everything autosaves. Use the ⚙ Model menu to choose which model generates your stories."),
+        h("div", { class: "row", style: "margin-top:16px;justify-content:flex-end" }, h("button", { class: "btn btn-primary", onclick: () => close() }, "Got it")),
+      ),
+    );
+    const modal = h("div", { class: "modal", onclick: (e) => { if (e.target === modal) close(); } }, box);
+    function onKey(e) { if (e.key === "Escape") close(); }
+    function close() { document.removeEventListener("keydown", onKey); modal.remove(); }
+    document.addEventListener("keydown", onKey);
+    document.body.appendChild(modal);
+  }
+
   // ---- boot -----------------------------------------------------------------
   $("#brand").addEventListener("click", () => {
     if (state.batchRunning) return toast("Cancel the batch first", true);
@@ -2223,6 +2263,7 @@
     }, 150);
   });
   $("#model-btn").addEventListener("click", openModelSettings);
+  $("#help-btn").addEventListener("click", openHelp);
   loadLlmOverride();
   updateLlmStatus();
   refreshCaps();

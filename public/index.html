@@ -9,11 +9,15 @@
   </head>
   <body>
     <header class="topbar">
-      <div class="brand" id="brand">
-        <span class="brand-mark">◆</span> Simple Story Creator
+      <div class="topbar-left">
+        <div class="brand" id="brand">
+          <span class="brand-mark">◆</span> Simple Story Creator
+        </div>
+        <span id="topbar-project" class="topbar-project" hidden></span>
       </div>
       <div class="topbar-right">
         <span id="save-status" class="save-status"></span>
+        <button id="help-btn" class="topbar-icon-btn" type="button" title="Help" aria-label="Help">?</button>
         <button id="model-btn" class="topbar-btn" type="button">⚙ Model</button>
         <span id="llm-status" class="llm-status" title="LLM availability"></span>
       </div>
