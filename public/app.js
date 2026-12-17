@@ -960,6 +960,7 @@
         h("button", { class: "btn btn-sm btn-accent", onclick: (e) => regenArt(b, e.target, thumb) }, b.svg ? "↻ Art" : "✎ Draw art"),
         b.svg && h("button", { class: "btn btn-sm", icon: "expand", onclick: () => openScenePreview(b) }, "Expand"),
         b.svg && h("button", { class: "btn btn-sm", icon: "edit", onclick: () => openMotionEditor(b) }, "Edit motion"),
+        b.svg && h("button", { class: "btn btn-sm", icon: "film", onclick: () => openAnimora(b) }, "Motion studio"),
         b.svg && canVisualCheck() &&
           h("button", { class: "btn btn-sm", onclick: (e) => recheckArt(b, e.target, thumb) }, "✓ Re-check"),
         h("button", { class: "btn btn-sm", onclick: (e) => regenCopy(b, e.target) }, "↻ Text"),
@@ -1890,6 +1891,49 @@
     setTime(0);
   }
   function round2(n) { return Math.round(n * 100) / 100; }
+
+  // Full motion/design studio: the embedded Animora editor (same-origin iframe).
+  // Hands the scene SVG in and takes the edited animated (SMIL) SVG back on save.
+  function openAnimora(b) {
+    if (!b.svg) return toast("Draw the art first", true);
+    const frame = h("iframe", { class: "animora-frame", src: "/motion/?embed=1", title: "Motion studio" });
+    function onMsg(e) {
+      if (e.origin !== location.origin) return;
+      const d = e.data || {};
+      if (d.source !== "animora") return;
+      if (d.type === "animora:ready") {
+        frame.contentWindow.postMessage({ type: "animora:load", svg: b.svg, name: b.title || "Scene" }, location.origin);
+      } else if (d.type === "animora:loaded") {
+        if (d.detectedAnimations) toast(`Loaded. ${d.detectedAnimations} existing animation(s) detected — re-author here if needed.`);
+      } else if (d.type === "animora:save" && typeof d.svg === "string") {
+        b.svg = d.svg;
+        delete state.pendingArt[b.id];
+        scheduleSave(); // server sanitizes the SVG on save
+        refreshPreview();
+        renderEditor();
+        toast("Motion saved from studio");
+        close();
+      } else if (d.type === "animora:error") {
+        toast("Studio: " + d.message, true);
+      }
+    }
+    function onKey(e) { if (e.key === "Escape") close(); }
+    function close() {
+      window.removeEventListener("message", onMsg);
+      document.removeEventListener("keydown", onKey);
+      modal.remove();
+    }
+    const box = h(
+      "div",
+      { class: "modal-box animora-box" },
+      h("div", { class: "modal-head" }, h("strong", {}, "Motion studio — " + (b.title || "scene")), h("button", { class: "btn btn-sm", onclick: () => close() }, "Close")),
+      frame,
+    );
+    const modal = h("div", { class: "modal", onclick: (e) => { if (e.target === modal) close(); } }, box);
+    window.addEventListener("message", onMsg);
+    document.addEventListener("keydown", onKey);
+    document.body.appendChild(modal);
+  }
 
   function cancelBatch() {
     state.batchCancel = true;

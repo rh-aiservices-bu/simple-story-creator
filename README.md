@@ -178,6 +178,26 @@ explanation and, where needed, a one-click **suggested fix**. The analogy is all
 the check flags only claims that are actually false or misleading about the technology. Fact-check
 all runs in parallel and reports how many scenes were flagged.
 
+### Motion & design editing
+
+Each scene offers three ways to change it:
+
+- **Ask AI to change this scene** — free-text instructions (e.g. *"make the character look more
+  cartoonish"*, *"use warmer colours"*, *"open the door more slowly"*) that re-render the SVG via
+  the model while preserving the scene's existing animations.
+- **Edit motion** — a lightweight in-app retimer: adjusts the start / duration / easing / loop of
+  the scene's existing SMIL animations in place (lossless; best for quick timing tweaks).
+- **Motion studio** — a full keyframe editor (timeline, motion paths, easing curves, layers)
+  embedded from [**Animora**](https://github.com/itsrajverma/animora) (MIT). Opens the scene,
+  lets you author motion, and saves animated **SMIL** back into the story.
+
+> **Embedded Animora** is a fork with an added SMIL importer (`src/io/importSmil.ts`) and a
+> parent↔iframe bridge (`src/io/embed.ts`). The built editor is vendored under `public/motion/`
+> (its MIT license is kept alongside it). On open it imports the scene geometry and **detects**
+> existing animations; auto-translating those into live keyframes is in progress — for lossless
+> retiming of existing motion use **Edit motion**. To rebuild: in the fork run
+> `npx vite build --base=/motion/` and copy `dist/*` into `public/motion/`.
+
 ### Animation check & feedback
 
 When a scene is drawn, the tool can **automatically check the animation**: the server renders

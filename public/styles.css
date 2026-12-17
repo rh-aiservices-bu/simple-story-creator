@@ -774,6 +774,21 @@ body.batch-busy #view {
   pointer-events: none;
 }
 
+/* ---- Motion studio (embedded Animora) ---- */
+.animora-box {
+  width: min(1480px, 98vw);
+  height: 94vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.animora-frame {
+  flex: 1;
+  width: 100%;
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+
 /* ---- Motion editor ---- */
 .motion-box {
   width: min(1100px, 96vw);
