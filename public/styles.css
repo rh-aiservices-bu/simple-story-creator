@@ -717,8 +717,22 @@ body.batch-busy #view {
   border-color: #d3dadd;
   box-shadow: var(--shadow);
 }
+.beat-left {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.thumb-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.thumb-actions .btn {
+  width: 100%;
+  justify-content: flex-start;
+}
 .beat .thumb {
-  width: 180px;
+  width: 100%;
   height: 101px;
   border: 1px solid var(--line);
   border-radius: 8px;
@@ -918,9 +932,28 @@ body.batch-busy #view {
 
 .beat .beat-actions {
   display: flex;
-  gap: 6px;
+  gap: 8px;
   flex-wrap: wrap;
-  margin-top: 8px;
+  align-items: center;
+  margin-top: 10px;
+}
+.beat-actions-sep {
+  flex: 1 1 auto;
+}
+.btn-icon {
+  padding: 9px;
+  width: 38px;
+  height: 38px;
+  flex: none;
+}
+.btn-icon .ico {
+  width: 18px;
+  height: 18px;
+}
+.beat .btn .ico,
+.thumb-actions .btn .ico {
+  width: 17px;
+  height: 17px;
 }
 .beat .caption-row {
   display: grid;

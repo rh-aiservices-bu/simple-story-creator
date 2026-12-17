@@ -42,6 +42,11 @@
     sliders: "M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6",
     checkDoc: "M5 3h14v18H5zM9 8h6M9 12h6M8.5 16.5l1.5 1.5 3-3",
     search: "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14m6 13 4 4",
+    image: "M4 5h16v14H4Zm2 10 3.5-3.5 2.5 2.5 3-3L20 14M8.5 9.5a1 1 0 1 1-2 0 1 1 0 0 1 2 0",
+    text: "M5 6h14M5 12h14M5 18h9",
+    arrowUp: "M12 19V5M6 11l6-6 6 6",
+    arrowDown: "M12 5v14M6 13l6 6 6-6",
+    trash: "M4 7h16M9 7V5h6v2M6 7l1 13h10l1-13M10 11v6M14 11v6",
   };
   function iconEl(name) {
     const ns = "http://www.w3.org/2000/svg";
@@ -948,6 +953,18 @@
       thumb.appendChild(h("div", { class: "ph" }, b.artNote || "No art yet"));
     }
 
+    // Image-related actions live under the thumbnail (left column).
+    const imageActions = h(
+      "div",
+      { class: "thumb-actions" },
+      h("button", { class: "btn btn-accent", icon: "image", onclick: (e) => regenArt(b, e.target, thumb) }, b.svg ? "Redraw art" : "Draw art"),
+      b.svg && h("button", { class: "btn", icon: "expand", onclick: () => openScenePreview(b) }, "Expand"),
+      b.svg && h("button", { class: "btn", icon: "film", onclick: () => openAnimora(b) }, "Motion studio"),
+      b.svg && canVisualCheck() &&
+        h("button", { class: "btn", icon: "search", onclick: (e) => recheckArt(b, e.target, thumb) }, "Re-check"),
+    );
+    const left = h("div", { class: "beat-left" }, thumb, imageActions);
+
     const chapterSel = h(
       "select",
       { onchange: (e) => { b.chapterId = e.target.value; scheduleSave(); renderEditor(); } },
@@ -970,19 +987,15 @@
       h(
         "div",
         { class: "beat-actions" },
-        h("button", { class: "btn btn-sm btn-accent", onclick: (e) => regenArt(b, e.target, thumb) }, b.svg ? "↻ Art" : "✎ Draw art"),
-        b.svg && h("button", { class: "btn btn-sm", icon: "expand", onclick: () => openScenePreview(b) }, "Expand"),
-        b.svg && h("button", { class: "btn btn-sm", icon: "film", onclick: () => openAnimora(b) }, "Motion studio"),
-        b.svg && canVisualCheck() &&
-          h("button", { class: "btn btn-sm", onclick: (e) => recheckArt(b, e.target, thumb) }, "✓ Re-check"),
-        h("button", { class: "btn btn-sm", onclick: (e) => regenCopy(b, e.target) }, "↻ Text"),
+        h("button", { class: "btn", icon: "text", onclick: (e) => regenCopy(b, e.target) }, "Redraw text"),
         canFeedback() &&
-          h("button", { class: "btn btn-sm", onclick: (e) => factCheckBeat(b, e.target) }, "✓ Fact-check"),
+          h("button", { class: "btn", icon: "checkDoc", onclick: (e) => factCheckBeat(b, e.target) }, "Fact-check"),
         canFeedback() &&
-          h("button", { class: "btn btn-sm", onclick: (e) => simplicityCheckBeat(b, e.target) }, "◇ Simplicity"),
-        h("button", { class: "btn btn-sm", onclick: () => moveBeat(idx, -1) }, "↑"),
-        h("button", { class: "btn btn-sm", onclick: () => moveBeat(idx, 1) }, "↓"),
-        h("button", { class: "btn btn-sm btn-danger", onclick: () => deleteBeat(b) }, "Delete"),
+          h("button", { class: "btn", icon: "sliders", onclick: (e) => simplicityCheckBeat(b, e.target) }, "Simplicity"),
+        h("span", { class: "beat-actions-sep" }),
+        h("button", { class: "btn btn-icon", title: "Move scene up", "aria-label": "Move scene up", icon: "arrowUp", onclick: () => moveBeat(idx, -1) }),
+        h("button", { class: "btn btn-icon", title: "Move scene down", "aria-label": "Move scene down", icon: "arrowDown", onclick: () => moveBeat(idx, 1) }),
+        h("button", { class: "btn btn-danger", icon: "trash", onclick: () => deleteBeat(b) }, "Delete"),
       ),
     );
 
@@ -1037,13 +1050,13 @@
           h(
             "div",
             { class: "row" },
-            h("button", { class: "btn btn-sm btn-accent", icon: "sparkle", onclick: (e) => applyFeedback(b, e.target, thumb) }, "Apply with AI"),
+            h("button", { class: "btn btn-accent", icon: "sparkle", onclick: (e) => applyFeedback(b, e.target, thumb) }, "Apply with AI"),
           ),
         ),
       );
     }
 
-    return h("div", { class: "beat" }, thumb, fields);
+    return h("div", { class: "beat" }, left, fields);
   }
 
   function inlineInput(label, value, onchange, textarea) {
