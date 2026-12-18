@@ -9,14 +9,21 @@ HTML artifact you can host anywhere or open straight from disk.
 ## Screenshots
 
 **The exported story** — a self-contained, animated, character-driven explainer (dark chapter
-sidebar, per-scene animation, captions and "the idea", glossary):
+sidebar, rich layered per-scene illustration, captions and "the idea", glossary):
 
 ![Exported story](docs/screenshots/exported-story.png)
 
-**The storyboard editor** — a left step menu, editable scenes with generated SVG art, fact-check
-and animation tools, and a live preview that matches the export exactly:
+**The storyboard editor** — a left step menu, editable scenes with generated SVG art, per-scene
+tools grouped under the thumbnail (draw/redraw art, expand, motion studio, re-check) with
+fact-check/simplicity/text controls alongside, and a live preview that matches the export exactly:
 
 ![Storyboard editor](docs/screenshots/storyboard.png)
+
+**Motion studio** — a full keyframe editor (embedded [Animora](https://github.com/itsrajverma/animora),
+MIT) that opens a scene with its **existing animations already loaded as editable keyframes** on the
+timeline — re-time or author motion, then save animated SMIL back into the story:
+
+![Motion studio](docs/screenshots/motion-studio.png)
 
 **Your stories** — create, import, and resume projects:
 
